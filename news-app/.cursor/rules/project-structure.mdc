@@ -1,0 +1,233 @@
+---
+alwaysApply: true
+---
+
+# Project Structure & Organization Rules
+
+## Project Architecture Overview
+
+This news app follows the project structure defined in [documentation/TECHNICAL_SPECIFICATION.md](mdc:documentation/TECHNICAL_SPECIFICATION.md), implementing MVVM architecture with SwiftUI, Firebase integration, and a monochrome design system as specified in [documentation/DESIGN_SYSTEM.md](mdc:documentation/DESIGN_SYSTEM.md).
+
+## Folder Structure
+
+```
+news-app/
+├── App/                          # App entry point and configuration
+│   ├── news_appApp.swift        # Main app file
+│   └── AppDelegate.swift        # App delegate for Firebase setup
+├── Core/                         # Shared utilities and managers
+│   ├── Constants/               # App constants and configuration
+│   ├── Extensions/              # Swift extensions
+│   ├── Utilities/               # Helper utilities
+│   └── Managers/                # Core managers (Cache, Performance, etc.)
+├── Features/                     # Feature-based organization
+│   ├── Home/                    # Home screen feature
+│   │   ├── Views/               # SwiftUI views
+│   │   ├── ViewModels/          # MVVM ViewModels
+│   │   └── Models/              # Local models
+│   ├── ArticleDetail/           # Article detail feature
+│   ├── Categories/              # Categories feature
+│   ├── Search/                  # Search feature
+│   ├── Favorites/               # Favorites feature
+│   └── Settings/                # Settings feature
+├── Services/                     # Service layer
+│   ├── NetworkService/          # Alamofire network layer
+│   ├── FirebaseService/         # Firebase integration
+│   ├── AnalyticsService/        # Analytics tracking
+│   └── LocalStorageService/     # Core Data and caching
+├── Resources/                    # App resources
+│   ├── Assets.xcassets/         # Images and colors
+│   ├── Localizable.strings/     # Localization
+│   └── Info.plist              # App configuration
+└── Supporting Files/             # Supporting files and configurations
+```
+
+## File Organization Rules
+
+### Feature-Based Structure
+
+- Group related files by feature, not by file type
+- Each feature should be self-contained with its own Views, ViewModels, and Models
+- Shared components go in Core/
+
+### Naming Conventions
+
+- Use descriptive names that indicate purpose
+- Follow Swift naming conventions (PascalCase for types, camelCase for instances)
+- Suffix ViewModels with "ViewModel" (e.g., `HomeViewModel`)
+- Suffix Views with "View" (e.g., `ArticleDetailView`)
+- Use "Manager" suffix for service classes (e.g., `NetworkManager`)
+
+### File Import Order
+
+```swift
+// 1. Foundation and system frameworks
+import Foundation
+import SwiftUI
+import UIKit
+
+// 2. Third-party frameworks
+import Alamofire
+import Firebase
+import Kingfisher
+
+// 3. Local imports
+@testable import NewsApp
+```
+
+## Key Architectural Patterns
+
+### MVVM Implementation
+
+- Views are purely declarative SwiftUI views
+- ViewModels contain business logic and state management
+- Models represent data structures
+- Services handle external communication
+
+### Dependency Injection
+
+- Use protocol-based dependencies
+- Inject dependencies through initializers
+- Use default parameters for convenience
+
+```swift
+// ✅ Good dependency injection pattern
+class HomeViewModel: ObservableObject {
+    init(
+        networkManager: NetworkManagerProtocol = NetworkManager(),
+        analyticsManager: AnalyticsManagerProtocol = AnalyticsManager()
+    ) {
+        // Implementation
+    }
+}
+```
+
+### Service Layer Pattern
+
+- All external communication goes through service layer
+- Services implement protocols for testability
+- Each service has a single responsibility
+
+## Design System Integration
+
+### Monochrome Theme
+
+Following [documentation/DESIGN_SYSTEM.md](mdc:documentation/DESIGN_SYSTEM.md), the app uses a black and white color scheme:
+
+- Primary colors: Black (#000000) and White (#FFFFFF)
+- Minimal color usage: Only red for breaking news and errors
+- Categories distinguished by typography and layout, not colors
+
+### Typography
+
+- Use SF Pro font system (iOS default)
+- Support Dynamic Type for accessibility
+- Consistent font hierarchy following design system
+
+### Spacing
+
+- 8-point grid system for consistent spacing
+- Use predefined spacing constants
+- Consistent padding and margins
+
+## Firebase Integration
+
+### Service Configuration
+
+Following [documentation/ANALYTICS_PLAN.md](mdc:documentation/ANALYTICS_PLAN.md):
+
+- Firebase Analytics for core tracking
+- Google Analytics 4 for advanced analytics
+- Crashlytics for crash reporting
+- Remote Config for A/B testing
+- Dynamic Links for deep linking
+- Performance Monitoring for app performance
+
+### Analytics Events
+
+Implement comprehensive event tracking as specified in the analytics plan:
+
+- App lifecycle events (launch, background, foreground)
+- User interaction events (article view, search, category selection)
+- Content engagement events (read progress, sharing, favorites)
+
+## API Integration
+
+### Network Layer
+
+Following [documentation/API_SPECIFICATION.md](mdc:documentation/API_SPECIFICATION.md):
+
+- Use Alamofire for HTTP networking
+- Implement protocol-based networking for testability
+- Support all API endpoints defined in specification
+- Handle authentication, rate limiting, and error scenarios
+
+### Response Models
+
+- Create Codable models matching API responses
+- Handle optional fields gracefully
+- Support pagination models
+
+## Testing Strategy
+
+### Test Organization
+
+Following [documentation/IMPLEMENTATION_ROADMAP.md](mdc:documentation/IMPLEMENTATION_ROADMAP.md):
+
+- Unit tests for business logic (ViewModels, Services)
+- UI tests for critical user flows
+- Performance tests for key metrics
+- 80%+ code coverage target
+
+### Mock Objects
+
+- Create mock implementations for all service protocols
+- Use dependency injection to inject mocks during testing
+- Test both success and failure scenarios
+
+## Development Workflow
+
+### Sprint-Based Development
+
+Following the 8-week roadmap in [documentation/IMPLEMENTATION_ROADMAP.md](mdc:documentation/IMPLEMENTATION_ROADMAP.md):
+
+- Sprint 1: Foundation & Core Setup
+- Sprint 2: Core Features (Home, Articles, Categories, Search)
+- Sprint 3: Advanced Features (User Preferences, Push Notifications, Analytics)
+- Sprint 4: Polish & Launch Preparation
+
+### Quality Gates
+
+- Code coverage > 80%
+- No critical security vulnerabilities
+- Performance benchmarks met
+- Accessibility compliance
+- App Store guidelines compliance
+
+## Implementation Notes
+
+### Required Frameworks
+
+- SwiftUI for UI
+- Alamofire for networking
+- Kingfisher for image caching
+- Firebase suite for backend services
+- Core Data for local storage
+
+### Target Platform
+
+- iOS 15.0+ minimum
+- iPhone and iPad support
+- Support for all current iPhone screen sizes
+- Dark mode support
+
+### Performance Targets
+
+Following [documentation/PRD.md](mdc:documentation/PRD.md):
+
+- App launch time: < 2 seconds
+- 60 FPS+ smooth scrolling
+- Crash-free rate: 99.5%+
+- Offline-first approach with intelligent caching
+
+This structure ensures maintainability, testability, and scalability while following iOS development best practices and the project's specific requirements.

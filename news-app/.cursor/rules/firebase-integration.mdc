@@ -1,0 +1,530 @@
+---
+globs: *.swift
+description: Firebase integration patterns and best practices for Analytics, Crashlytics, Remote Config, and Dynamic Links
+---
+
+# Firebase Integration Rules
+
+## Firebase Setup & Configuration
+
+### App Initialization
+
+- Configure Firebase in AppDelegate or main App struct
+- Set up all Firebase services at startup
+- Handle configuration errors gracefully
+
+```swift
+// ✅ Proper Firebase initialization
+import Firebase
+import FirebaseAnalytics
+import FirebaseCrashlytics
+import FirebaseRemoteConfig
+import FirebaseDynamicLinks
+
+@main
+struct NewsApp: App {
+    init() {
+        FirebaseApp.configure()
+        setupFirebaseServices()
+    }
+
+    private func setupFirebaseServices() {
+        // Analytics
+        Analytics.setAnalyticsCollectionEnabled(true)
+
+        // Crashlytics
+        Crashlytics.crashlytics().setCrashlyticsCollectionEnabled(true)
+
+        // Remote Config
+        setupRemoteConfig()
+
+        // Performance Monitoring is automatic
+    }
+
+    private func setupRemoteConfig() {
+        let remoteConfig = RemoteConfig.remoteConfig()
+        let settings = RemoteConfigSettings()
+        settings.minimumFetchInterval = 0 // For testing, use 3600 for production
+        remoteConfig.configSettings = settings
+
+        // Set default values from documentation/ANALYTICS_PLAN.md
+        remoteConfig.setDefaults([
+            "article_card_style": "default" as NSObject,
+            "max_articles_per_page": 20 as NSObject,
+            "enable_breaking_news": true as NSObject
+        ])
+    }
+}
+```
+
+### Service Manager Pattern
+
+- Create a centralized Firebase manager
+- Implement protocols for testability
+- Handle all Firebase operations through the manager
+
+```swift
+// ✅ Firebase Manager following documentation/TECHNICAL_SPECIFICATION.md
+protocol FirebaseManagerProtocol {
+    func logEvent(_ event: AnalyticsEvent, parameters: [String: Any]?)
+    func logError(_ error: Error)
+    func setUserProperty(_ property: String, value: String?)
+    func fetchRemoteConfig() async
+    func createDynamicLink(for article: Article) -> URL?
+    func handleDynamicLink(_ url: URL) -> Article?
+}
+
+class FirebaseManager: FirebaseManagerProtocol {
+    private let analytics = Analytics.self
+    private let crashlytics = Crashlytics.crashlytics()
+    private let remoteConfig = RemoteConfig.remoteConfig()
+
+    // MARK: - Analytics
+    func logEvent(_ event: AnalyticsEvent, parameters: [String: Any]? = nil) {
+        analytics.logEvent(event.name, parameters: parameters)
+
+        #if DEBUG
+        print("📊 Analytics Event: \(event.name)")
+        if let params = parameters {
+            print("📊 Parameters: \(params)")
+        }
+        #endif
+    }
+
+    func setUserProperty(_ property: String, value: String?) {
+        analytics.setUserProperty(value, forName: property)
+    }
+
+    // MARK: - Crashlytics
+    func logError(_ error: Error) {
+        crashlytics.record(error: error)
+
+        // Add custom logs for better debugging
+        crashlytics.log("Error occurred in news app: \(error.localizedDescription)")
+    }
+
+    func logCustomError(_ message: String, userInfo: [String: Any] = [:]) {
+        let error = NSError(domain: "NewsAppDomain", code: -1, userInfo: userInfo)
+        crashlytics.record(error: error)
+        crashlytics.log(message)
+    }
+
+    // MARK: - Remote Config
+    func fetchRemoteConfig() async {
+        do {
+            let status = try await remoteConfig.fetchAndActivate()
+            print("Remote Config fetch status: \(status)")
+        } catch {
+            logError(error)
+        }
+    }
+
+    func getRemoteConfigValue(for key: String) -> RemoteConfigValue {
+        return remoteConfig.configValue(forKey: key)
+    }
+
+    // MARK: - Dynamic Links
+    func createDynamicLink(for article: Article) -> URL? {
+        guard let link = URL(string: "https://newsapp.com/article/\(article.id)") else {
+            return nil
+        }
+
+        let dynamicLinksDomain = "newsapp.page.link"
+
+        guard let linkBuilder = DynamicLinkComponents(
+            link: link,
+            domainURIPrefix: dynamicLinksDomain
+        ) else {
+            return nil
+        }
+
+        linkBuilder.iOSParameters = DynamicLinkIOSParameters(bundleID: Bundle.main.bundleIdentifier!)
+        linkBuilder.iOSParameters?.appStoreID = "123456789" // Your App Store ID
+        linkBuilder.iOSParameters?.customScheme = "newsapp"
+
+        linkBuilder.socialMetaTagParameters = DynamicLinkSocialMetaTagParameters()
+        linkBuilder.socialMetaTagParameters?.title = article.title
+        linkBuilder.socialMetaTagParameters?.descriptionText = article.summary
+        linkBuilder.socialMetaTagParameters?.imageURL = URL(string: article.imageURL ?? "")
+
+        return linkBuilder.url
+    }
+
+    func handleDynamicLink(_ url: URL) -> Article? {
+        // Parse dynamic link and extract article information
+        // This would typically involve calling your API to get the article details
+        return nil
+    }
+}
+```
+
+## Analytics Implementation
+
+### Event Tracking Following Documentation
+
+- Implement all events from documentation/ANALYTICS_PLAN.md
+- Use consistent parameter naming
+- Track user journey comprehensively
+
+```swift
+// ✅ Analytics events following documentation/ANALYTICS_PLAN.md
+enum AnalyticsEvent {
+    case appLaunch
+    case screenView(screenName: String, screenClass: String, previousScreen: String?)
+    case articleView(articleId: String, category: String, source: String, position: Int?)
+    case articleShare(articleId: String, platform: String, method: String)
+    case searchQuery(term: String, resultsCount: Int)
+    case categorySelect(categoryName: String, slug: String, source: String)
+    case favoriteAction(articleId: String, action: String)
+    case pushNotificationReceived(type: String, articleId: String?)
+    case pushNotificationOpened(type: String, timeToOpen: TimeInterval)
+
+    var name: String {
+        switch self {
+        case .appLaunch: return "app_launch"
+        case .screenView: return "screen_view"
+        case .articleView: return "article_view"
+        case .articleShare: return "article_share"
+        case .searchQuery: return "search_query"
+        case .categorySelect: return "category_select"
+        case .favoriteAction: return "favorite_action"
+        case .pushNotificationReceived: return "push_notification_received"
+        case .pushNotificationOpened: return "push_notification_opened"
+        }
+    }
+
+    var parameters: [String: Any] {
+        switch self {
+        case .appLaunch:
+            return [
+                "app_version": Bundle.main.appVersion,
+                "os_version": UIDevice.current.systemVersion,
+                "device_model": UIDevice.current.model,
+                "launch_type": "cold" // This should be determined dynamically
+            ]
+
+        case .screenView(let screenName, let screenClass, let previousScreen):
+            var params: [String: Any] = [
+                "screen_name": screenName,
+                "screen_class": screenClass
+            ]
+            if let previous = previousScreen {
+                params["previous_screen"] = previous
+            }
+            return params
+
+        case .articleView(let articleId, let category, let source, let position):
+            var params: [String: Any] = [
+                "article_id": articleId,
+                "category": category,
+                "source": source
+            ]
+            if let pos = position {
+                params["position"] = pos
+            }
+            return params
+
+        case .articleShare(let articleId, let platform, let method):
+            return [
+                "article_id": articleId,
+                "share_platform": platform,
+                "share_method": method
+            ]
+
+        case .searchQuery(let term, let resultsCount):
+            return [
+                "search_term": term,
+                "results_count": resultsCount,
+                "has_results": resultsCount > 0
+            ]
+
+        case .categorySelect(let categoryName, let slug, let source):
+            return [
+                "category_name": categoryName,
+                "category_slug": slug,
+                "source": source
+            ]
+
+        case .favoriteAction(let articleId, let action):
+            return [
+                "article_id": articleId,
+                "action": action
+            ]
+
+        case .pushNotificationReceived(let type, let articleId):
+            var params: [String: Any] = [
+                "notification_type": type,
+                "received_at": Date().iso8601String
+            ]
+            if let id = articleId {
+                params["article_id"] = id
+            }
+            return params
+
+        case .pushNotificationOpened(let type, let timeToOpen):
+            return [
+                "notification_type": type,
+                "time_to_open": timeToOpen
+            ]
+        }
+    }
+}
+
+// Extension for Bundle version
+extension Bundle {
+    var appVersion: String {
+        return infoDictionary?["CFBundleShortVersionString"] as? String ?? "Unknown"
+    }
+}
+
+// Extension for Date ISO string
+extension Date {
+    var iso8601String: String {
+        let formatter = ISO8601DateFormatter()
+        return formatter.string(from: self)
+    }
+}
+```
+
+### User Properties Management
+
+- Set user properties following documentation guidelines
+- Update properties when user behavior changes
+- Respect privacy settings
+
+```swift
+// ✅ User Properties following documentation/ANALYTICS_PLAN.md
+extension FirebaseManager {
+    func setupUserProperties(for user: User?) {
+        // Static properties
+        setUserProperty("registration_date", value: user?.registrationDate.iso8601String)
+        setUserProperty("preferred_language", value: Locale.current.languageCode ?? "tr")
+        setUserProperty("notification_enabled", value: String(UNUserNotificationCenter.current().getNotificationSettings() != nil))
+
+        // Dynamic properties
+        updateDynamicUserProperties()
+    }
+
+    func updateDynamicUserProperties() {
+        let favoriteCategories = UserDefaults.standard.stringArray(forKey: "favorite_categories") ?? []
+        setUserProperty("favorite_categories", value: favoriteCategories.joined(separator: ","))
+
+        let totalArticlesRead = UserDefaults.standard.integer(forKey: "total_articles_read")
+        setUserProperty("total_articles_read", value: String(totalArticlesRead))
+
+        setUserProperty("last_active_date", value: Date().iso8601String)
+    }
+}
+```
+
+## Remote Config Implementation
+
+### A/B Testing Setup
+
+- Implement A/B testing framework using Remote Config
+- Follow patterns from documentation/ANALYTICS_PLAN.md
+- Track experiment exposure events
+
+```swift
+// ✅ A/B Testing with Remote Config
+class RemoteConfigManager {
+    private let remoteConfig = RemoteConfig.remoteConfig()
+    private let firebaseManager: FirebaseManagerProtocol
+
+    init(firebaseManager: FirebaseManagerProtocol) {
+        self.firebaseManager = firebaseManager
+    }
+
+    func getArticleCardStyle() -> String {
+        let value = remoteConfig.configValue(forKey: "article_card_style").stringValue ?? "default"
+
+        // Log A/B test exposure
+        firebaseManager.logEvent(.abTestExposure(testName: "article_card_redesign", variant: value))
+
+        return value
+    }
+
+    func shouldShowBreakingNews() -> Bool {
+        return remoteConfig.configValue(forKey: "enable_breaking_news").boolValue
+    }
+
+    func getMaxArticlesPerPage() -> Int {
+        return Int(remoteConfig.configValue(forKey: "max_articles_per_page").numberValue?.intValue ?? 20)
+    }
+}
+
+// A/B Test exposure event
+extension AnalyticsEvent {
+    static func abTestExposure(testName: String, variant: String) -> AnalyticsEvent {
+        return .custom(name: "ab_test_exposure", parameters: [
+            "test_name": testName,
+            "variant": variant,
+            "user_id": UIDevice.current.identifierForVendor?.uuidString ?? "unknown"
+        ])
+    }
+}
+```
+
+## Dynamic Links Integration
+
+### Link Creation and Handling
+
+- Create deep links for article sharing
+- Handle incoming dynamic links properly
+- Support both custom URL schemes and universal links
+
+```swift
+// ✅ Dynamic Links Implementation following documentation
+extension FirebaseManager {
+    func handleIncomingDynamicLink(_ url: URL) {
+        DynamicLinks.dynamicLinks().handleUniversalLink(url) { [weak self] dynamicLink, error in
+            guard let self = self else { return }
+
+            if let error = error {
+                self.logError(error)
+                return
+            }
+
+            guard let dynamicLink = dynamicLink,
+                  let url = dynamicLink.url else {
+                return
+            }
+
+            self.processDynamicLink(url)
+        }
+    }
+
+    private func processDynamicLink(_ url: URL) {
+        // Parse URL to extract article ID
+        if url.pathComponents.contains("article"),
+           let articleId = url.pathComponents.last {
+
+            // Log deep link event
+            logEvent(.deepLinkOpened(articleId: articleId, source: "dynamic_link"))
+
+            // Notify the app to navigate to the article
+            NotificationCenter.default.post(
+                name: .openArticle,
+                object: nil,
+                userInfo: ["articleId": articleId]
+            )
+        }
+    }
+}
+
+// Custom notification names
+extension Notification.Name {
+    static let openArticle = Notification.Name("openArticle")
+}
+
+// Deep link analytics event
+extension AnalyticsEvent {
+    static func deepLinkOpened(articleId: String, source: String) -> AnalyticsEvent {
+        return .custom(name: "deep_link_opened", parameters: [
+            "article_id": articleId,
+            "source": source,
+            "timestamp": Date().iso8601String
+        ])
+    }
+}
+```
+
+## Privacy & Compliance
+
+### GDPR Compliance
+
+- Implement consent management
+- Allow users to opt out of analytics
+- Handle data collection preferences
+
+```swift
+// ✅ Privacy compliance following documentation/ANALYTICS_PLAN.md
+class PrivacyManager {
+    private let firebaseManager: FirebaseManagerProtocol
+
+    init(firebaseManager: FirebaseManagerProtocol) {
+        self.firebaseManager = firebaseManager
+    }
+
+    func requestAnalyticsConsent() {
+        // Show consent dialog to user
+        // For now, we'll assume consent is given
+        let userConsented = true // This should come from user interaction
+
+        Analytics.setAnalyticsCollectionEnabled(userConsented)
+        Crashlytics.crashlytics().setCrashlyticsCollectionEnabled(userConsented)
+
+        if userConsented {
+            firebaseManager.logEvent(.analyticsConsentGiven)
+        }
+    }
+
+    func disableAnalytics() {
+        Analytics.setAnalyticsCollectionEnabled(false)
+        Crashlytics.crashlytics().setCrashlyticsCollectionEnabled(false)
+    }
+
+    func resetAnalyticsData() {
+        Analytics.resetAnalyticsData()
+    }
+}
+
+extension AnalyticsEvent {
+    static let analyticsConsentGiven = AnalyticsEvent.custom(
+        name: "analytics_consent_given",
+        parameters: ["timestamp": Date().iso8601String]
+    )
+}
+```
+
+## Performance Monitoring
+
+### Automatic Performance Tracking
+
+- Use Firebase Performance Monitoring for automatic metrics
+- Add custom traces for critical user journeys
+- Monitor network requests and screen loading times
+
+```swift
+// ✅ Performance monitoring
+import FirebasePerformance
+
+class PerformanceTracker {
+    func trackArticleLoad(articleId: String) -> Trace {
+        let trace = Performance.startTrace(name: "article_load")
+        trace.setValue(articleId, forAttribute: "article_id")
+        return trace
+    }
+
+    func trackImageLoad(url: String) -> Trace {
+        let trace = Performance.startTrace(name: "image_load")
+        trace.setValue(url, forAttribute: "image_url")
+        return trace
+    }
+
+    func trackNetworkRequest(_ request: URLRequest) {
+        // Firebase Performance automatically tracks network requests
+        // But you can add custom metrics if needed
+    }
+}
+
+// Usage in ViewModels
+extension ArticleDetailViewModel {
+    func loadArticle() async {
+        let trace = performanceTracker.trackArticleLoad(articleId: article.id)
+
+        do {
+            // Load article data
+            let articleData = try await networkManager.fetchArticleDetail(id: article.id)
+            self.article = articleData
+
+            trace.setValue("success", forAttribute: "result")
+        } catch {
+            trace.setValue("error", forAttribute: "result")
+            trace.setValue(error.localizedDescription, forAttribute: "error_message")
+        }
+
+        trace.stop()
+    }
+}
+```

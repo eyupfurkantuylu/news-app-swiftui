@@ -1,0 +1,775 @@
+---
+globs: *.swift
+description: Networking layer with Alamofire and API integration best practices
+---
+
+# Networking & API Integration Rules
+
+## Network Layer Architecture
+
+### Protocol-Based Networking
+
+- Define protocols for all network operations
+- Use Alamofire for HTTP networking
+- Implement proper error handling and retry logic
+- Follow patterns from documentation/TECHNICAL_SPECIFICATION.md
+
+```swift
+// ✅ Network protocols following documentation/TECHNICAL_SPECIFICATION.md
+protocol NetworkManagerProtocol {
+    func fetch<T: Codable>(_ endpoint: APIEndpoint) async throws -> T
+    func fetchImage(url: String) async throws -> Data
+}
+
+protocol APIEndpoint {
+    var baseURL: String { get }
+    var path: String { get }
+    var method: HTTPMethod { get }
+    var headers: [String: String] { get }
+    var parameters: [String: Any]? { get }
+}
+
+// Implementation with Alamofire
+import Alamofire
+
+class NetworkManager: NetworkManagerProtocol {
+    private let session: Session
+    private let requestInterceptor: NewsAPIInterceptor
+
+    init() {
+        self.requestInterceptor = NewsAPIInterceptor()
+
+        let configuration = URLSessionConfiguration.default
+        configuration.timeoutIntervalForRequest = 30
+        configuration.timeoutIntervalForResource = 60
+
+        self.session = Session(
+            configuration: configuration,
+            interceptor: requestInterceptor
+        )
+    }
+
+    func fetch<T: Codable>(_ endpoint: APIEndpoint) async throws -> T {
+        let request = try buildRequest(from: endpoint)
+
+        let response = await session.request(request)
+            .validate()
+            .serializingDecodable(T.self)
+            .response
+
+        switch response.result {
+        case .success(let data):
+            return data
+        case .failure(let error):
+            throw NetworkError.from(afError: error)
+        }
+    }
+
+    private func buildRequest(from endpoint: APIEndpoint) throws -> URLRequest {
+        guard let url = URL(string: endpoint.baseURL + endpoint.path) else {
+            throw NetworkError.invalidURL
+        }
+
+        var request = URLRequest(url: url)
+        request.httpMethod = endpoint.method.rawValue
+
+        // Add headers from documentation/API_SPECIFICATION.md
+        endpoint.headers.forEach { key, value in
+            request.setValue(value, forHTTPHeaderField: key)
+        }
+
+        // Standard headers
+        request.setValue("NewsApp/1.0 (iOS)", forHTTPHeaderField: "User-Agent")
+        request.setValue("tr-TR", forHTTPHeaderField: "Accept-Language")
+        request.setValue(Bundle.main.appVersion, forHTTPHeaderField: "X-App-Version")
+        request.setValue(UIDevice.current.identifierForVendor?.uuidString, forHTTPHeaderField: "X-Device-ID")
+
+        // Add parameters
+        if let parameters = endpoint.parameters {
+            switch endpoint.method {
+            case .get:
+                // Add as URL parameters
+                var components = URLComponents(url: url, resolvingAgainstBaseURL: false)
+                components?.queryItems = parameters.map { key, value in
+                    URLQueryItem(name: key, value: "\(value)")
+                }
+                request.url = components?.url
+
+            case .post, .put, .patch:
+                // Add as JSON body
+                request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+                request.httpBody = try JSONSerialization.data(withJSONObject: parameters)
+
+            default:
+                break
+            }
+        }
+
+        return request
+    }
+}
+```
+
+### API Endpoints Following Documentation
+
+- Implement all endpoints from documentation/API_SPECIFICATION.md
+- Use enum-based endpoint definitions
+- Support pagination and filtering
+
+```swift
+// ✅ API Endpoints following documentation/API_SPECIFICATION.md
+enum NewsAPIEndpoint: APIEndpoint {
+    case articles(page: Int, pageSize: Int, category: String?, sort: String?, language: String?)
+    case articleDetail(id: String)
+    case categories
+    case search(query: String, page: Int, pageSize: Int, category: String?, dateFrom: String?, dateTo: String?, sort: String?)
+    case trending(period: String?, limit: Int?)
+    case breaking
+    case userPreferences
+    case updateUserPreferences([String: Any])
+    case userFavorites(page: Int)
+    case addFavorite(articleId: String)
+    case removeFavorite(articleId: String)
+    case createDynamicLink(targetType: String, targetId: String, customParameters: [String: Any]?)
+    case getDynamicLink(linkId: String)
+    case analyticsEvents([String: Any])
+
+    var baseURL: String {
+        #if DEBUG
+        return "https://dev-api.newsapp.com/v1"
+        #elseif STAGING
+        return "https://staging-api.newsapp.com/v1"
+        #else
+        return "https://api.newsapp.com/v1"
+        #endif
+    }
+
+    var path: String {
+        switch self {
+        case .articles:
+            return "/articles"
+        case .articleDetail(let id):
+            return "/articles/\(id)"
+        case .categories:
+            return "/categories"
+        case .search:
+            return "/search"
+        case .trending:
+            return "/trending"
+        case .breaking:
+            return "/breaking"
+        case .userPreferences, .updateUserPreferences:
+            return "/user/preferences"
+        case .userFavorites:
+            return "/user/favorites"
+        case .addFavorite, .removeFavorite:
+            return "/user/favorites"
+        case .createDynamicLink:
+            return "/links"
+        case .getDynamicLink(let linkId):
+            return "/links/\(linkId)"
+        case .analyticsEvents:
+            return "/analytics/events"
+        }
+    }
+
+    var method: HTTPMethod {
+        switch self {
+        case .articles, .articleDetail, .categories, .search, .trending, .breaking, .userPreferences, .userFavorites, .getDynamicLink:
+            return .get
+        case .updateUserPreferences:
+            return .put
+        case .addFavorite, .createDynamicLink, .analyticsEvents:
+            return .post
+        case .removeFavorite:
+            return .delete
+        }
+    }
+
+    var headers: [String: String] {
+        var headers: [String: String] = [:]
+
+        // Add API key if available
+        if let apiKey = Bundle.main.object(forInfoDictionaryKey: "API_KEY") as? String {
+            headers["X-API-Key"] = apiKey
+        }
+
+        // Add JWT token if user is authenticated
+        if let token = UserDefaults.standard.string(forKey: "jwt_token") {
+            headers["Authorization"] = "Bearer \(token)"
+        }
+
+        return headers
+    }
+
+    var parameters: [String: Any]? {
+        switch self {
+        case .articles(let page, let pageSize, let category, let sort, let language):
+            var params: [String: Any] = [
+                "page": page,
+                "pageSize": pageSize
+            ]
+            if let category = category { params["category"] = category }
+            if let sort = sort { params["sort"] = sort }
+            if let language = language { params["language"] = language }
+            return params
+
+        case .search(let query, let page, let pageSize, let category, let dateFrom, let dateTo, let sort):
+            var params: [String: Any] = [
+                "q": query,
+                "page": page,
+                "pageSize": pageSize
+            ]
+            if let category = category { params["category"] = category }
+            if let dateFrom = dateFrom { params["dateFrom"] = dateFrom }
+            if let dateTo = dateTo { params["dateTo"] = dateTo }
+            if let sort = sort { params["sort"] = sort }
+            return params
+
+        case .trending(let period, let limit):
+            var params: [String: Any] = [:]
+            if let period = period { params["period"] = period }
+            if let limit = limit { params["limit"] = limit }
+            return params.isEmpty ? nil : params
+
+        case .userFavorites(let page):
+            return ["page": page]
+
+        case .addFavorite(let articleId):
+            return ["articleId": articleId]
+
+        case .updateUserPreferences(let preferences):
+            return preferences
+
+        case .createDynamicLink(let targetType, let targetId, let customParameters):
+            var params: [String: Any] = [
+                "targetType": targetType,
+                "targetId": targetId
+            ]
+            if let custom = customParameters {
+                params["customParameters"] = custom
+            }
+            return params
+
+        case .analyticsEvents(let events):
+            return events
+
+        default:
+            return nil
+        }
+    }
+}
+```
+
+## Error Handling
+
+### Comprehensive Error Types
+
+- Map different error types to user-friendly messages
+- Handle network-specific errors
+- Support retry mechanisms
+
+```swift
+// ✅ Error handling following documentation/TECHNICAL_SPECIFICATION.md
+enum NetworkError: LocalizedError {
+    case invalidURL
+    case noInternetConnection
+    case unauthorized
+    case forbidden
+    case notFound
+    case rateLimited
+    case serverError(Int)
+    case decodingError(Error)
+    case unknownError(Error)
+
+    static func from(afError: AFError) -> NetworkError {
+        switch afError {
+        case .sessionTaskFailed(let error):
+            if let urlError = error as? URLError {
+                switch urlError.code {
+                case .notConnectedToInternet:
+                    return .noInternetConnection
+                default:
+                    return .unknownError(urlError)
+                }
+            }
+            return .unknownError(error)
+
+        case .responseValidationFailed(let reason):
+            switch reason {
+            case .unacceptableStatusCode(let code):
+                switch code {
+                case 401:
+                    return .unauthorized
+                case 403:
+                    return .forbidden
+                case 404:
+                    return .notFound
+                case 429:
+                    return .rateLimited
+                case 500...599:
+                    return .serverError(code)
+                default:
+                    return .unknownError(afError)
+                }
+            default:
+                return .unknownError(afError)
+            }
+
+        case .responseSerializationFailed(let reason):
+            switch reason {
+            case .decodingFailed(let error):
+                return .decodingError(error)
+            default:
+                return .unknownError(afError)
+            }
+
+        default:
+            return .unknownError(afError)
+        }
+    }
+
+    var errorDescription: String? {
+        switch self {
+        case .invalidURL:
+            return "Geçersiz URL"
+        case .noInternetConnection:
+            return "İnternet bağlantınızı kontrol edin"
+        case .unauthorized:
+            return "Yetkilendirme hatası. Lütfen tekrar giriş yapın"
+        case .forbidden:
+            return "Bu işlem için yetkiniz bulunmuyor"
+        case .notFound:
+            return "İstenen içerik bulunamadı"
+        case .rateLimited:
+            return "Çok fazla istek gönderildi. Lütfen daha sonra tekrar deneyin"
+        case .serverError(let code):
+            return "Sunucu hatası (\(code)). Lütfen daha sonra tekrar deneyin"
+        case .decodingError:
+            return "Veri işleme hatası"
+        case .unknownError:
+            return "Bilinmeyen bir hata oluştu"
+        }
+    }
+}
+```
+
+### Request Interceptor
+
+- Add authentication automatically
+- Handle token refresh
+- Implement retry logic with exponential backoff
+
+```swift
+// ✅ Request interceptor with authentication and retry
+class NewsAPIInterceptor: RequestInterceptor {
+    private let firebaseManager: FirebaseManagerProtocol
+
+    init(firebaseManager: FirebaseManagerProtocol = FirebaseManager()) {
+        self.firebaseManager = firebaseManager
+    }
+
+    func adapt(_ urlRequest: URLRequest, for session: Session, completion: @escaping (Result<URLRequest, Error>) -> Void) {
+        var adaptedRequest = urlRequest
+
+        // Add authentication token if available
+        if let token = getAuthToken() {
+            adaptedRequest.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        }
+
+        completion(.success(adaptedRequest))
+    }
+
+    func retry(_ request: Request, for session: Session, dueTo error: Error, completion: @escaping (RetryResult) -> Void) {
+        guard let response = request.task?.response as? HTTPURLResponse else {
+            completion(.doNotRetryWithError(error))
+            return
+        }
+
+        switch response.statusCode {
+        case 401:
+            // Token might be expired, try to refresh
+            refreshAuthToken { [weak self] success in
+                if success {
+                    completion(.retry)
+                } else {
+                    completion(.doNotRetryWithError(error))
+                }
+            }
+
+        case 429, 500...599:
+            // Retry with exponential backoff for rate limiting and server errors
+            let retryCount = request.retryCount
+            if retryCount < 3 {
+                let delay = pow(2.0, Double(retryCount))
+                completion(.retryWithDelay(delay))
+            } else {
+                completion(.doNotRetryWithError(error))
+            }
+
+        default:
+            completion(.doNotRetryWithError(error))
+        }
+
+        // Log errors for analytics
+        firebaseManager.logError(error)
+    }
+
+    private func getAuthToken() -> String? {
+        return UserDefaults.standard.string(forKey: "jwt_token")
+    }
+
+    private func refreshAuthToken(completion: @escaping (Bool) -> Void) {
+        // Implement token refresh logic
+        // This would typically call your auth API
+        completion(false)
+    }
+}
+```
+
+## Response Models
+
+### Data Models Following API Specification
+
+- Create Codable models matching API responses
+- Handle optional fields gracefully
+- Support pagination models
+
+```swift
+// ✅ Response models following documentation/API_SPECIFICATION.md
+struct APIResponse<T: Codable>: Codable {
+    let success: Bool
+    let data: T?
+    let message: String?
+    let timestamp: String
+
+    // For error responses
+    let error: APIError?
+}
+
+struct APIError: Codable {
+    let code: String
+    let message: String
+    let details: [String: String]?
+}
+
+struct PaginatedResponse<T: Codable>: Codable {
+    let success: Bool
+    let data: [T]
+    let pagination: PaginationInfo
+    let message: String?
+    let timestamp: String
+}
+
+struct PaginationInfo: Codable {
+    let page: Int
+    let pageSize: Int
+    let totalPages: Int
+    let totalItems: Int
+    let hasNext: Bool
+    let hasPrevious: Bool
+}
+
+// Article response model
+struct Article: Codable, Identifiable {
+    let id: String
+    let title: String
+    let summary: String
+    let content: String
+    let imageUrl: String?
+    let thumbnailUrl: String?
+    let author: Author
+    let category: Category
+    let tags: [String]
+    let publishedAt: String
+    let updatedAt: String
+    let viewCount: Int
+    let shareCount: Int
+    let commentCount: Int
+    let readTime: Int
+    let isBreaking: Bool
+    let isFeatured: Bool
+    let status: String
+
+    // Computed properties
+    var publishedDate: Date {
+        let formatter = ISO8601DateFormatter()
+        return formatter.date(from: publishedAt) ?? Date()
+    }
+}
+
+struct Author: Codable {
+    let id: String
+    let name: String
+    let avatar: String?
+}
+
+struct Category: Codable, Identifiable {
+    let id: String
+    let name: String
+    let slug: String
+    let description: String?
+    let color: String?
+    let icon: String?
+    let imageUrl: String?
+    let articleCount: Int?
+    let isActive: Bool?
+    let sortOrder: Int?
+}
+
+// Search response
+struct SearchResponse: Codable {
+    let articles: [Article]
+    let suggestions: [String]
+    let filters: SearchFilters
+}
+
+struct SearchFilters: Codable {
+    let categories: [CategoryFilter]
+    let authors: [AuthorFilter]
+    let dateRanges: [DateRangeFilter]
+}
+
+struct CategoryFilter: Codable {
+    let slug: String
+    let name: String
+    let count: Int
+}
+
+struct AuthorFilter: Codable {
+    let id: String
+    let name: String
+    let count: Int
+}
+
+struct DateRangeFilter: Codable {
+    let range: String
+    let label: String
+    let count: Int
+}
+```
+
+## Caching Strategy
+
+### Intelligent Caching
+
+- Implement caching following documentation guidelines
+- Use appropriate cache durations for different content types
+- Support offline reading capabilities
+
+```swift
+// ✅ Caching strategy following documentation/TECHNICAL_SPECIFICATION.md
+protocol CacheManagerProtocol {
+    func cacheArticles(_ articles: [Article], for key: String, duration: TimeInterval)
+    func getCachedArticles(for key: String) -> [Article]?
+    func cacheResponse<T: Codable>(_ response: T, for key: String, duration: TimeInterval)
+    func getCachedResponse<T: Codable>(_ type: T.Type, for key: String) -> T?
+    func clearExpiredCache()
+    func clearAllCache()
+}
+
+class CacheManager: CacheManagerProtocol {
+    private let cache = NSCache<NSString, CacheEntry>()
+    private let fileManager = FileManager.default
+    private let cacheDirectory: URL
+
+    init() {
+        cache.totalCostLimit = 50 * 1024 * 1024 // 50MB memory limit
+
+        let urls = fileManager.urls(for: .cachesDirectory, in: .userDomainMask)
+        cacheDirectory = urls[0].appendingPathComponent("NewsAppCache")
+
+        try? fileManager.createDirectory(at: cacheDirectory, withIntermediateDirectories: true)
+    }
+
+    func cacheArticles(_ articles: [Article], for key: String, duration: TimeInterval = 300) { // 5 minutes default
+        cacheResponse(articles, for: key, duration: duration)
+    }
+
+    func getCachedArticles(for key: String) -> [Article]? {
+        return getCachedResponse([Article].self, for: key)
+    }
+
+    func cacheResponse<T: Codable>(_ response: T, for key: String, duration: TimeInterval) {
+        let entry = CacheEntry(
+            data: response,
+            expiryDate: Date().addingTimeInterval(duration)
+        )
+
+        // Memory cache
+        cache.setObject(entry, forKey: key as NSString)
+
+        // Disk cache for offline support
+        saveToDisk(response, key: key, expiryDate: entry.expiryDate)
+    }
+
+    func getCachedResponse<T: Codable>(_ type: T.Type, for key: String) -> T? {
+        // Check memory cache first
+        if let entry = cache.object(forKey: key as NSString),
+           entry.expiryDate > Date(),
+           let data = entry.data as? T {
+            return data
+        }
+
+        // Check disk cache
+        return loadFromDisk(type, key: key)
+    }
+
+    private func saveToDisk<T: Codable>(_ data: T, key: String, expiryDate: Date) {
+        let cacheItem = DiskCacheItem(data: data, expiryDate: expiryDate)
+
+        do {
+            let encoded = try JSONEncoder().encode(cacheItem)
+            let url = cacheDirectory.appendingPathComponent("\(key).cache")
+            try encoded.write(to: url)
+        } catch {
+            print("Failed to save cache to disk: \(error)")
+        }
+    }
+
+    private func loadFromDisk<T: Codable>(_ type: T.Type, key: String) -> T? {
+        let url = cacheDirectory.appendingPathComponent("\(key).cache")
+
+        do {
+            let data = try Data(contentsOf: url)
+            let cacheItem = try JSONDecoder().decode(DiskCacheItem<T>.self, from: data)
+
+            if cacheItem.expiryDate > Date() {
+                return cacheItem.data
+            } else {
+                // Remove expired cache
+                try? fileManager.removeItem(at: url)
+                return nil
+            }
+        } catch {
+            return nil
+        }
+    }
+
+    func clearExpiredCache() {
+        // Clear memory cache expired items
+        // NSCache handles this automatically
+
+        // Clear disk cache expired items
+        do {
+            let files = try fileManager.contentsOfDirectory(at: cacheDirectory, includingPropertiesForKeys: nil)
+            for file in files {
+                if let cacheItem = try? Data(contentsOf: file),
+                   let decoded = try? JSONDecoder().decode(DiskCacheItem<[String: Any]>.self, from: cacheItem),
+                   decoded.expiryDate <= Date() {
+                    try? fileManager.removeItem(at: file)
+                }
+            }
+        } catch {
+            print("Failed to clear expired cache: \(error)")
+        }
+    }
+
+    func clearAllCache() {
+        cache.removeAllObjects()
+        try? fileManager.removeItem(at: cacheDirectory)
+        try? fileManager.createDirectory(at: cacheDirectory, withIntermediateDirectories: true)
+    }
+}
+
+private class CacheEntry: NSObject {
+    let data: Any
+    let expiryDate: Date
+
+    init(data: Any, expiryDate: Date) {
+        self.data = data
+        self.expiryDate = expiryDate
+    }
+}
+
+private struct DiskCacheItem<T: Codable>: Codable {
+    let data: T
+    let expiryDate: Date
+}
+```
+
+## Usage in ViewModels
+
+### Network Operations in ViewModels
+
+- Integrate networking properly with MVVM pattern
+- Handle loading states and errors
+- Implement proper cancellation
+
+```swift
+// ✅ Network usage in ViewModels
+@MainActor
+class HomeViewModel: ObservableObject {
+    @Published var articles: [Article] = []
+    @Published var isLoading = false
+    @Published var errorMessage: String?
+
+    private let networkManager: NetworkManagerProtocol
+    private let cacheManager: CacheManagerProtocol
+    private var loadingTask: Task<Void, Never>?
+
+    init(
+        networkManager: NetworkManagerProtocol = NetworkManager(),
+        cacheManager: CacheManagerProtocol = CacheManager()
+    ) {
+        self.networkManager = networkManager
+        self.cacheManager = cacheManager
+    }
+
+    deinit {
+        loadingTask?.cancel()
+    }
+
+    func loadArticles(page: Int = 1, category: String? = nil, forceRefresh: Bool = false) {
+        loadingTask?.cancel()
+
+        loadingTask = Task {
+            await performLoadArticles(page: page, category: category, forceRefresh: forceRefresh)
+        }
+    }
+
+    private func performLoadArticles(page: Int, category: String?, forceRefresh: Bool) async {
+        let cacheKey = "articles_\(page)_\(category ?? "all")"
+
+        if !forceRefresh, let cachedArticles = cacheManager.getCachedArticles(for: cacheKey) {
+            articles = cachedArticles
+            return
+        }
+
+        isLoading = true
+        errorMessage = nil
+
+        do {
+            let endpoint = NewsAPIEndpoint.articles(
+                page: page,
+                pageSize: 20,
+                category: category,
+                sort: "latest",
+                language: "tr"
+            )
+
+            let response: PaginatedResponse<Article> = try await networkManager.fetch(endpoint)
+
+            if !Task.isCancelled {
+                articles = response.data
+
+                // Cache the results (5 minutes for articles)
+                cacheManager.cacheArticles(response.data, for: cacheKey, duration: 300)
+            }
+
+        } catch {
+            if !Task.isCancelled {
+                errorMessage = (error as? NetworkError)?.errorDescription ?? error.localizedDescription
+            }
+        }
+
+        if !Task.isCancelled {
+            isLoading = false
+        }
+    }
+
+    func refreshArticles() {
+        loadArticles(forceRefresh: true)
+    }
+}
+```

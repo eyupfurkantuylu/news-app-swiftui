@@ -1,0 +1,827 @@
+---
+globs: *.swift
+description: Testing strategies, quality assurance, and code review guidelines
+---
+
+# Testing & Quality Assurance Rules
+
+## Unit Testing
+
+### Testing Strategy
+
+- Follow testing patterns from documentation/IMPLEMENTATION_ROADMAP.md
+- Achieve 80%+ code coverage target
+- Test business logic thoroughly
+- Mock external dependencies
+
+```swift
+// ✅ Unit testing following documentation/IMPLEMENTATION_ROADMAP.md
+import XCTest
+@testable import NewsApp
+
+final class HomeViewModelTests: XCTestCase {
+    var viewModel: HomeViewModel!
+    var mockNetworkManager: MockNetworkManager!
+    var mockAnalyticsManager: MockAnalyticsManager!
+
+    override func setUpWithError() throws {
+        mockNetworkManager = MockNetworkManager()
+        mockAnalyticsManager = MockAnalyticsManager()
+
+        viewModel = HomeViewModel(
+            networkManager: mockNetworkManager,
+            analyticsManager: mockAnalyticsManager
+        )
+    }
+
+    override func tearDownWithError() throws {
+        viewModel = nil
+        mockNetworkManager = nil
+        mockAnalyticsManager = nil
+    }
+
+    @MainActor
+    func testLoadArticles_Success() async {
+        // Given
+        let expectedArticles = [
+            Article.mock(id: "1", title: "Test Article 1"),
+            Article.mock(id: "2", title: "Test Article 2")
+        ]
+        mockNetworkManager.articlesResult = .success(PaginatedResponse(
+            success: true,
+            data: expectedArticles,
+            pagination: PaginationInfo.mock(),
+            message: nil,
+            timestamp: "2024-01-01T00:00:00Z"
+        ))
+
+        // When
+        await viewModel.loadArticles()
+
+        // Then
+        XCTAssertFalse(viewModel.isLoading)
+        XCTAssertEqual(viewModel.articles.count, 2)
+        XCTAssertEqual(viewModel.articles[0].title, "Test Article 1")
+        XCTAssertNil(viewModel.errorMessage)
+        XCTAssertTrue(mockAnalyticsManager.loggedEvents.contains { $0.name == "articles_loaded" })
+    }
+
+    @MainActor
+    func testLoadArticles_NetworkError() async {
+        // Given
+        mockNetworkManager.articlesResult = .failure(NetworkError.noInternetConnection)
+
+        // When
+        await viewModel.loadArticles()
+
+        // Then
+        XCTAssertFalse(viewModel.isLoading)
+        XCTAssertTrue(viewModel.articles.isEmpty)
+        XCTAssertNotNil(viewModel.errorMessage)
+        XCTAssertEqual(viewModel.errorMessage, "İnternet bağlantınızı kontrol edin")
+    }
+
+    @MainActor
+    func testLoadArticles_LoadingState() async {
+        // Given
+        mockNetworkManager.shouldDelayResponse = true
+
+        // When
+        let loadTask = Task {
+            await viewModel.loadArticles()
+        }
+
+        // Then - Check loading state is true during request
+        try await Task.sleep(nanoseconds: 100_000_000) // 0.1 seconds
+        XCTAssertTrue(viewModel.isLoading)
+
+        // Wait for completion
+        await loadTask.value
+        XCTAssertFalse(viewModel.isLoading)
+    }
+}
+
+// MARK: - Mock Objects
+class MockNetworkManager: NetworkManagerProtocol {
+    var articlesResult: Result<PaginatedResponse<Article>, Error> = .success(
+        PaginatedResponse(success: true, data: [], pagination: PaginationInfo.mock(), message: nil, timestamp: "")
+    )
+    var shouldDelayResponse = false
+
+    func fetch<T: Codable>(_ endpoint: APIEndpoint) async throws -> T {
+        if shouldDelayResponse {
+            try await Task.sleep(nanoseconds: 1_000_000_000) // 1 second
+        }
+
+        switch endpoint {
+        case .articles:
+            switch articlesResult {
+            case .success(let response):
+                return response as! T
+            case .failure(let error):
+                throw error
+            }
+        default:
+            throw NetworkError.unknownError(NSError(domain: "MockError", code: -1))
+        }
+    }
+
+    func fetchImage(url: String) async throws -> Data {
+        return Data()
+    }
+}
+
+class MockAnalyticsManager: AnalyticsManagerProtocol {
+    var loggedEvents: [AnalyticsEvent] = []
+    var loggedErrors: [Error] = []
+    var userProperties: [String: String] = [:]
+
+    func logEvent(_ event: AnalyticsEvent, parameters: [String: Any]?) {
+        loggedEvents.append(event)
+    }
+
+    func logError(_ error: Error) {
+        loggedErrors.append(error)
+    }
+
+    func setUserProperty(_ property: String, value: String?) {
+        userProperties[property] = value
+    }
+
+    func setUserId(_ userId: String?) {
+        // Mock implementation
+    }
+
+    func resetAnalyticsData() {
+        loggedEvents.removeAll()
+        loggedErrors.removeAll()
+        userProperties.removeAll()
+    }
+}
+
+// MARK: - Test Data Extensions
+extension Article {
+    static func mock(
+        id: String = UUID().uuidString,
+        title: String = "Mock Article",
+        summary: String = "Mock summary",
+        content: String = "Mock content",
+        imageUrl: String? = "https://example.com/image.jpg",
+        author: Author = Author.mock(),
+        category: Category = Category.mock(),
+        publishedAt: String = "2024-01-01T12:00:00Z"
+    ) -> Article {
+        return Article(
+            id: id,
+            title: title,
+            summary: summary,
+            content: content,
+            imageUrl: imageUrl,
+            thumbnailUrl: imageUrl,
+            author: author,
+            category: category,
+            tags: ["test"],
+            publishedAt: publishedAt,
+            updatedAt: publishedAt,
+            viewCount: 100,
+            shareCount: 5,
+            commentCount: 2,
+            readTime: 3,
+            isBreaking: false,
+            isFeatured: false,
+            status: "published"
+        )
+    }
+}
+
+extension Author {
+    static func mock(
+        id: String = UUID().uuidString,
+        name: String = "Test Author",
+        avatar: String? = "https://example.com/avatar.jpg"
+    ) -> Author {
+        return Author(id: id, name: name, avatar: avatar)
+    }
+}
+
+extension Category {
+    static func mock(
+        id: String = UUID().uuidString,
+        name: String = "Test Category",
+        slug: String = "test-category"
+    ) -> Category {
+        return Category(
+            id: id,
+            name: name,
+            slug: slug,
+            description: "Test description",
+            color: "#000000",
+            icon: "test-icon",
+            imageUrl: "https://example.com/category.jpg",
+            articleCount: 10,
+            isActive: true,
+            sortOrder: 1
+        )
+    }
+}
+
+extension PaginationInfo {
+    static func mock(
+        page: Int = 1,
+        pageSize: Int = 20,
+        totalPages: Int = 5,
+        totalItems: Int = 100
+    ) -> PaginationInfo {
+        return PaginationInfo(
+            page: page,
+            pageSize: pageSize,
+            totalPages: totalPages,
+            totalItems: totalItems,
+            hasNext: page < totalPages,
+            hasPrevious: page > 1
+        )
+    }
+}
+```
+
+### Service Layer Testing
+
+- Test all network operations
+- Mock Firebase services
+- Test error scenarios
+
+```swift
+// ✅ Service layer testing
+final class NetworkManagerTests: XCTestCase {
+    var networkManager: NetworkManager!
+    var mockSession: MockURLSession!
+
+    override func setUpWithError() throws {
+        mockSession = MockURLSession()
+        networkManager = NetworkManager(session: mockSession)
+    }
+
+    func testFetchArticles_SuccessfulResponse() async throws {
+        // Given
+        let expectedResponse = PaginatedResponse<Article>(
+            success: true,
+            data: [Article.mock()],
+            pagination: PaginationInfo.mock(),
+            message: nil,
+            timestamp: "2024-01-01T00:00:00Z"
+        )
+
+        let responseData = try JSONEncoder().encode(expectedResponse)
+        mockSession.mockData = responseData
+        mockSession.mockResponse = HTTPURLResponse(
+            url: URL(string: "https://api.example.com")!,
+            statusCode: 200,
+            httpVersion: nil,
+            headerFields: nil
+        )
+
+        // When
+        let result: PaginatedResponse<Article> = try await networkManager.fetch(
+            NewsAPIEndpoint.articles(page: 1, pageSize: 20, category: nil, sort: nil, language: nil)
+        )
+
+        // Then
+        XCTAssertTrue(result.success)
+        XCTAssertEqual(result.data.count, 1)
+    }
+
+    func testFetchArticles_NetworkError() async {
+        // Given
+        mockSession.mockError = URLError(.notConnectedToInternet)
+
+        // When/Then
+        do {
+            let _: PaginatedResponse<Article> = try await networkManager.fetch(
+                NewsAPIEndpoint.articles(page: 1, pageSize: 20, category: nil, sort: nil, language: nil)
+            )
+            XCTFail("Expected network error")
+        } catch let error as NetworkError {
+            XCTAssertEqual(error, .noInternetConnection)
+        } catch {
+            XCTFail("Unexpected error type: \(error)")
+        }
+    }
+
+    func testFetchArticles_InvalidJSON() async {
+        // Given
+        mockSession.mockData = "Invalid JSON".data(using: .utf8)!
+        mockSession.mockResponse = HTTPURLResponse(
+            url: URL(string: "https://api.example.com")!,
+            statusCode: 200,
+            httpVersion: nil,
+            headerFields: nil
+        )
+
+        // When/Then
+        do {
+            let _: PaginatedResponse<Article> = try await networkManager.fetch(
+                NewsAPIEndpoint.articles(page: 1, pageSize: 20, category: nil, sort: nil, language: nil)
+            )
+            XCTFail("Expected decoding error")
+        } catch let error as NetworkError {
+            if case .decodingError = error {
+                // Expected
+            } else {
+                XCTFail("Expected decoding error, got: \(error)")
+            }
+        } catch {
+            XCTFail("Unexpected error type: \(error)")
+        }
+    }
+}
+
+// Mock URLSession for testing
+class MockURLSession: URLSession {
+    var mockData: Data?
+    var mockResponse: URLResponse?
+    var mockError: Error?
+
+    override func data(for request: URLRequest) async throws -> (Data, URLResponse) {
+        if let error = mockError {
+            throw error
+        }
+
+        let data = mockData ?? Data()
+        let response = mockResponse ?? URLResponse()
+
+        return (data, response)
+    }
+}
+```
+
+## UI Testing
+
+### SwiftUI UI Tests
+
+- Test critical user flows
+- Test navigation and interactions
+- Test accessibility features
+
+```swift
+// ✅ UI Testing following documentation/IMPLEMENTATION_ROADMAP.md
+import XCTest
+
+final class NewsAppUITests: XCTestCase {
+    var app: XCUIApplication!
+
+    override func setUpWithError() throws {
+        continueAfterFailure = false
+
+        app = XCUIApplication()
+        app.launchArguments = ["--uitesting"]
+        app.launch()
+    }
+
+    func testArticleListNavigation() throws {
+        // Wait for articles to load
+        let firstArticle = app.buttons.matching(identifier: "ArticleCard").element(boundBy: 0)
+        XCTAssertTrue(firstArticle.waitForExistence(timeout: 5))
+
+        // Tap on first article
+        firstArticle.tap()
+
+        // Verify navigation to detail view
+        let detailView = app.otherElements["ArticleDetailView"]
+        XCTAssertTrue(detailView.waitForExistence(timeout: 3))
+
+        // Verify back navigation
+        let backButton = app.navigationBars.buttons.element(boundBy: 0)
+        backButton.tap()
+
+        // Verify return to list
+        XCTAssertTrue(firstArticle.waitForExistence(timeout: 3))
+    }
+
+    func testTabBarNavigation() throws {
+        // Test each tab
+        let tabs = ["Anasayfa", "Kategoriler", "Arama", "Favoriler"]
+
+        for tab in tabs {
+            let tabButton = app.tabBars.buttons[tab]
+            XCTAssertTrue(tabButton.exists, "Tab '\(tab)' should exist")
+
+            tabButton.tap()
+
+            // Verify tab is selected
+            XCTAssertTrue(tabButton.isSelected, "Tab '\(tab)' should be selected")
+        }
+    }
+
+    func testSearchFunctionality() throws {
+        // Navigate to search tab
+        app.tabBars.buttons["Arama"].tap()
+
+        // Find search bar
+        let searchBar = app.searchFields.firstMatch
+        XCTAssertTrue(searchBar.waitForExistence(timeout: 3))
+
+        // Tap and type
+        searchBar.tap()
+        searchBar.typeText("teknoloji")
+
+        // Tap search button
+        app.keyboards.buttons["Search"].tap()
+
+        // Wait for results
+        let firstResult = app.buttons.matching(identifier: "SearchResultCard").element(boundBy: 0)
+        XCTAssertTrue(firstResult.waitForExistence(timeout: 5))
+    }
+
+    func testPullToRefresh() throws {
+        // Get article list
+        let articleList = app.scrollViews.firstMatch
+        XCTAssertTrue(articleList.waitForExistence(timeout: 5))
+
+        // Perform pull to refresh
+        let firstCell = articleList.cells.firstMatch
+        let start = firstCell.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        let finish = firstCell.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 1.5))
+
+        start.press(forDuration: 0, thenDragTo: finish)
+
+        // Verify loading indicator appears
+        let loadingIndicator = app.activityIndicators.firstMatch
+        XCTAssertTrue(loadingIndicator.waitForExistence(timeout: 3))
+    }
+
+    func testAccessibility() throws {
+        // Enable VoiceOver for testing
+        app.launchArguments.append("--enable-voiceover")
+
+        // Test VoiceOver labels
+        let firstArticle = app.buttons.matching(identifier: "ArticleCard").element(boundBy: 0)
+        XCTAssertTrue(firstArticle.waitForExistence(timeout: 5))
+
+        // Verify accessibility label exists
+        let accessibilityLabel = firstArticle.label
+        XCTAssertFalse(accessibilityLabel.isEmpty, "Article should have accessibility label")
+        XCTAssertTrue(accessibilityLabel.contains("Haber:"), "Article label should contain 'Haber:'")
+
+        // Test navigation with VoiceOver
+        firstArticle.tap()
+
+        let detailView = app.otherElements["ArticleDetailView"]
+        XCTAssertTrue(detailView.waitForExistence(timeout: 3))
+    }
+
+    func testDarkMode() throws {
+        // Test dark mode appearance
+        if #available(iOS 13.0, *) {
+            // Set dark mode
+            app.launchArguments.append("--dark-mode")
+            app.terminate()
+            app.launch()
+
+            // Verify dark mode elements
+            let background = app.otherElements["MainBackground"]
+            XCTAssertTrue(background.waitForExistence(timeout: 3))
+
+            // Test that text is still readable (this would need custom implementation)
+            let firstArticle = app.buttons.matching(identifier: "ArticleCard").element(boundBy: 0)
+            XCTAssertTrue(firstArticle.waitForExistence(timeout: 5))
+        }
+    }
+}
+```
+
+## Performance Testing
+
+### Load Testing
+
+- Test app launch performance
+- Monitor memory usage
+- Test scroll performance
+
+```swift
+// ✅ Performance testing
+final class PerformanceTests: XCTestCase {
+
+    func testAppLaunchPerformance() throws {
+        // Test app launch time following documentation/ANALYTICS_PLAN.md target of <2 seconds
+        measure(metrics: [XCTApplicationLaunchMetric()]) {
+            XCUIApplication().launch()
+        }
+    }
+
+    func testScrollPerformance() throws {
+        let app = XCUIApplication()
+        app.launch()
+
+        let articleList = app.scrollViews.firstMatch
+        XCTAssertTrue(articleList.waitForExistence(timeout: 5))
+
+        // Measure scroll performance
+        measure(metrics: [XCTOSSignpostMetric.scrollDecelerationMetric]) {
+            articleList.swipeUp()
+            articleList.swipeUp()
+            articleList.swipeUp()
+        }
+    }
+
+    func testMemoryUsage() throws {
+        let app = XCUIApplication()
+        app.launch()
+
+        // Navigate through different screens to test memory usage
+        measure(metrics: [XCTMemoryMetric()]) {
+            // Navigate to different tabs
+            app.tabBars.buttons["Kategoriler"].tap()
+            app.tabBars.buttons["Arama"].tap()
+            app.tabBars.buttons["Favoriler"].tap()
+            app.tabBars.buttons["Anasayfa"].tap()
+
+            // Open and close article details
+            let firstArticle = app.buttons.matching(identifier: "ArticleCard").element(boundBy: 0)
+            if firstArticle.waitForExistence(timeout: 5) {
+                firstArticle.tap()
+
+                let backButton = app.navigationBars.buttons.element(boundBy: 0)
+                backButton.tap()
+            }
+        }
+    }
+
+    func testImageLoadingPerformance() throws {
+        let app = XCUIApplication()
+        app.launch()
+
+        // Measure image loading performance
+        measure(metrics: [XCTClockMetric()]) {
+            let articleList = app.scrollViews.firstMatch
+
+            // Scroll to trigger image loading
+            for _ in 0..<5 {
+                articleList.swipeUp()
+            }
+        }
+    }
+}
+```
+
+## Code Quality
+
+### Code Review Guidelines
+
+- Follow patterns from documentation/IMPLEMENTATION_ROADMAP.md
+- Check for memory leaks and retain cycles
+- Verify accessibility compliance
+- Test error handling
+
+```swift
+// ✅ Code quality checklist for reviews
+
+/*
+ Code Review Checklist:
+
+ 1. Architecture & Design:
+    □ Follows MVVM pattern correctly
+    □ Proper separation of concerns
+    □ Uses dependency injection
+    □ Implements protocols for testability
+
+ 2. SwiftUI Best Practices:
+    □ Uses appropriate property wrappers (@State, @Published, etc.)
+    □ Breaks down complex views into smaller components
+    □ Follows Human Interface Guidelines
+    □ Implements proper state management
+
+ 3. Performance:
+    □ No retain cycles or memory leaks
+    □ Efficient use of @Published properties
+    □ Proper image loading and caching
+    □ Async operations are cancellable
+
+ 4. Error Handling:
+    □ Comprehensive error handling
+    □ User-friendly error messages
+    □ Proper logging for debugging
+    □ Graceful degradation
+
+ 5. Testing:
+    □ Unit tests for business logic
+    □ Mocks for external dependencies
+    □ UI tests for critical flows
+    □ Performance tests where needed
+
+ 6. Accessibility:
+    □ VoiceOver labels and hints
+    □ Dynamic Type support
+    □ High contrast support
+    □ Minimum 44pt touch targets
+
+ 7. Security:
+    □ No hardcoded secrets
+    □ Proper data validation
+    □ Secure network communication
+    □ Privacy compliance
+
+ 8. Documentation:
+    □ Clear code comments
+    □ API documentation
+    □ README updates if needed
+    □ Architecture decisions documented
+
+ 9. Code Style:
+    □ Consistent naming conventions
+    □ Proper indentation and formatting
+    □ SwiftLint warnings addressed
+    □ No force unwrapping without justification
+
+ 10. Firebase Integration:
+     □ Proper analytics event tracking
+     □ Error logging to Crashlytics
+     □ Performance monitoring
+     □ Privacy compliance
+*/
+
+// Example of well-documented, reviewable code
+/// Manages the display and interaction logic for the home screen
+///
+/// This ViewModel handles:
+/// - Loading articles from the network
+/// - Managing loading and error states
+/// - Caching articles for offline access
+/// - Analytics tracking for user interactions
+@MainActor
+final class HomeViewModel: ObservableObject {
+    // MARK: - Published Properties
+    @Published private(set) var articles: [Article] = []
+    @Published private(set) var isLoading = false
+    @Published private(set) var errorMessage: String?
+
+    // MARK: - Dependencies
+    private let networkManager: NetworkManagerProtocol
+    private let cacheManager: CacheManagerProtocol
+    private let analyticsManager: AnalyticsManagerProtocol
+
+    // MARK: - Private Properties
+    private var loadingTask: Task<Void, Never>?
+
+    // MARK: - Initialization
+    init(
+        networkManager: NetworkManagerProtocol,
+        cacheManager: CacheManagerProtocol,
+        analyticsManager: AnalyticsManagerProtocol
+    ) {
+        self.networkManager = networkManager
+        self.cacheManager = cacheManager
+        self.analyticsManager = analyticsManager
+    }
+
+    deinit {
+        loadingTask?.cancel()
+    }
+
+    // MARK: - Public Methods
+
+    /// Loads articles from the network or cache
+    /// - Parameters:
+    ///   - forceRefresh: If true, bypasses cache and fetches fresh data
+    ///   - category: Optional category filter
+    func loadArticles(forceRefresh: Bool = false, category: String? = nil) {
+        loadingTask?.cancel()
+
+        loadingTask = Task {
+            await performLoadArticles(forceRefresh: forceRefresh, category: category)
+        }
+    }
+
+    /// Refreshes articles by forcing a network request
+    func refreshArticles() {
+        loadArticles(forceRefresh: true)
+    }
+
+    // MARK: - Private Methods
+
+    private func performLoadArticles(forceRefresh: Bool, category: String?) async {
+        let cacheKey = "articles_\(category ?? "all")"
+
+        // Try cache first if not forcing refresh
+        if !forceRefresh, let cachedArticles = cacheManager.getCachedArticles(for: cacheKey) {
+            articles = cachedArticles
+            return
+        }
+
+        isLoading = true
+        errorMessage = nil
+
+        do {
+            let endpoint = NewsAPIEndpoint.articles(
+                page: 1,
+                pageSize: 20,
+                category: category,
+                sort: "latest",
+                language: "tr"
+            )
+
+            let response: PaginatedResponse<Article> = try await networkManager.fetch(endpoint)
+
+            guard !Task.isCancelled else { return }
+
+            articles = response.data
+            cacheManager.cacheArticles(response.data, for: cacheKey)
+
+            analyticsManager.logEvent(.articlesLoaded(count: response.data.count))
+
+        } catch {
+            guard !Task.isCancelled else { return }
+
+            errorMessage = (error as? NetworkError)?.errorDescription ?? error.localizedDescription
+            analyticsManager.logError(error)
+        }
+
+        isLoading = false
+    }
+}
+```
+
+## Continuous Integration
+
+### Automated Testing Pipeline
+
+- Run tests on every PR
+- Check code coverage
+- Run SwiftLint
+- Performance regression testing
+
+```yaml
+# ✅ GitHub Actions workflow for CI/CD
+name: CI/CD Pipeline
+
+on:
+  push:
+    branches: [main, develop]
+  pull_request:
+    branches: [main]
+
+jobs:
+  test:
+    name: Test
+    runs-on: macos-latest
+
+    steps:
+      - uses: actions/checkout@v3
+
+      - name: Select Xcode
+        run: sudo xcode-select -switch /Applications/Xcode_14.0.app/Contents/Developer
+
+      - name: Cache SPM
+        uses: actions/cache@v3
+        with:
+          path: .build
+          key: ${{ runner.os }}-spm-${{ hashFiles('**/Package.resolved') }}
+          restore-keys: |
+            ${{ runner.os }}-spm-
+
+      - name: SwiftLint
+        run: |
+          if which swiftlint >/dev/null; then
+            swiftlint
+          else
+            echo "SwiftLint not installed, installing..."
+            brew install swiftlint
+            swiftlint
+          fi
+
+      - name: Build
+        run: |
+          xcodebuild clean build \
+            -scheme NewsApp \
+            -destination 'platform=iOS Simulator,name=iPhone 14' \
+            CODE_SIGNING_ALLOWED=NO
+
+      - name: Run Unit Tests
+        run: |
+          xcodebuild test \
+            -scheme NewsApp \
+            -destination 'platform=iOS Simulator,name=iPhone 14' \
+            -derivedDataPath DerivedData \
+            -enableCodeCoverage YES \
+            CODE_SIGNING_ALLOWED=NO
+
+      - name: Generate Code Coverage Report
+        run: |
+          xcrun xccov view DerivedData/Logs/Test/*.xcresult \
+            --report --only-targets
+
+      - name: Check Coverage Threshold
+        run: |
+          COVERAGE=$(xcrun xccov view DerivedData/Logs/Test/*.xcresult --report --only-targets | grep "NewsApp.app" | awk '{print $4}' | sed 's/%//')
+          echo "Code coverage: $COVERAGE%"
+          if (( $(echo "$COVERAGE < 80" | bc -l) )); then
+            echo "Code coverage is below 80% threshold"
+            exit 1
+          fi
+
+      - name: Run UI Tests
+        run: |
+          xcodebuild test \
+            -scheme NewsAppUITests \
+            -destination 'platform=iOS Simulator,name=iPhone 14' \
+            CODE_SIGNING_ALLOWED=NO
+```

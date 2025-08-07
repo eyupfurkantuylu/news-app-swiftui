@@ -1,0 +1,630 @@
+---
+globs: *.swift
+description: Design system implementation with black and white theme, typography, spacing, and UI components
+---
+
+# Design System Rules
+
+## Color System - Black & White Theme
+
+### Primary Colors
+
+- Implement monochrome design following documentation/DESIGN_SYSTEM.md
+- Use semantic colors for automatic dark mode support
+- Maintain 4.5:1 contrast ratio for accessibility
+
+```swift
+// ✅ Black & White color system following documentation/DESIGN_SYSTEM.md
+extension Color {
+    // Primary Colors - Monochrome Design
+    static let primaryBlack = Color(hex: "#000000")     // Primary actions
+    static let primaryWhite = Color(hex: "#FFFFFF")     // Background
+    static let accentGray = Color(hex: "#6B7280")       // Secondary actions
+
+    // Status Colors (minimal color usage)
+    static let statusRed = Color(hex: "#DC2626")        // Breaking News only
+    static let statusGreen = Color(hex: "#059669")      // Success states only
+
+    // Light Mode - Black & White Theme
+    static let textPrimary = Color(hex: "#000000")      // Ana başlıklar
+    static let textSecondary = Color(hex: "#374151")    // İçerik metni
+    static let textTertiary = Color(hex: "#6B7280")     // Yardımcı bilgiler
+    static let backgroundPrimary = Color(hex: "#FFFFFF")
+    static let backgroundSecondary = Color(hex: "#F9FAFB")
+
+    // Dark Mode - Inverted Black & White
+    static let textPrimaryDark = Color(hex: "#FFFFFF")
+    static let textSecondaryDark = Color(hex: "#D1D5DB")
+    static let textTertiaryDark = Color(hex: "#9CA3AF")
+    static let backgroundPrimaryDark = Color(hex: "#000000")
+    static let backgroundSecondaryDark = Color(hex: "#111827")
+
+    // Category Colors - No colored categories
+    static let categoryIndicator = Color(hex: "#000000")     // Black border/underline
+    static let categoryBackground = Color(hex: "#F3F4F6")    // Light gray background
+    static let categoryText = Color(hex: "#000000")          // Black text
+
+    // Dark mode variants
+    static let categoryIndicatorDark = Color(hex: "#FFFFFF")
+    static let categoryBackgroundDark = Color(hex: "#1F2937")
+    static let categoryTextDark = Color(hex: "#FFFFFF")
+
+    // Semantic Colors - Minimal usage
+    static let success = Color(hex: "#000000")          // Black for success
+    static let warning = Color(hex: "#6B7280")          // Gray for warnings
+    static let error = Color(hex: "#DC2626")            // Red for errors only
+    static let info = Color(hex: "#374151")             // Dark gray for info
+}
+
+// Color extension for hex support
+extension Color {
+    init(hex: String) {
+        let hex = hex.trimmingCharacters(in: CharacterSet.alphanumerics.inverted)
+        var int: UInt64 = 0
+        Scanner(string: hex).scanHexInt64(&int)
+        let a, r, g, b: UInt64
+        switch hex.count {
+        case 3: // RGB (12-bit)
+            (a, r, g, b) = (255, (int >> 8) * 17, (int >> 4 & 0xF) * 17, (int & 0xF) * 17)
+        case 6: // RGB (24-bit)
+            (a, r, g, b) = (255, int >> 16, int >> 8 & 0xFF, int & 0xFF)
+        case 8: // ARGB (32-bit)
+            (a, r, g, b) = (int >> 24, int >> 16 & 0xFF, int >> 8 & 0xFF, int & 0xFF)
+        default:
+            (a, r, g, b) = (1, 1, 1, 0)
+        }
+
+        self.init(
+            .sRGB,
+            red: Double(r) / 255,
+            green: Double(g) / 255,
+            blue:  Double(b) / 255,
+            opacity: Double(a) / 255
+        )
+    }
+}
+
+// Adaptive colors for light/dark mode
+extension Color {
+    static let adaptiveBackground = Color(UIColor.systemBackground)
+    static let adaptiveText = Color(UIColor.label)
+    static let adaptiveSecondaryText = Color(UIColor.secondaryLabel)
+}
+```
+
+## Typography System
+
+### Font Scale & Hierarchy
+
+- Use SF Pro font system (iOS default)
+- Support Dynamic Type for accessibility
+- Implement consistent typography scale
+
+```swift
+// ✅ Typography system following documentation/DESIGN_SYSTEM.md
+extension Font {
+    // Headlines
+    static let headlineXLarge = Font.system(.largeTitle, weight: .bold)    // 34pt
+    static let headlineLarge = Font.system(.title, weight: .bold)          // 28pt
+    static let headlineMedium = Font.system(.title2, weight: .semibold)    // 22pt
+    static let headlineSmall = Font.system(.title3, weight: .semibold)     // 20pt
+
+    // Body Text
+    static let bodyLarge = Font.system(.body, weight: .regular)            // 17pt
+    static let bodyMedium = Font.system(.callout, weight: .regular)        // 16pt
+    static let bodySmall = Font.system(.subheadline, weight: .regular)     // 15pt
+
+    // Supporting Text
+    static let caption = Font.system(.caption, weight: .regular)           // 12pt
+    static let footnote = Font.system(.footnote, weight: .regular)         // 13pt
+
+    // Custom weights
+    static let fontLight = Font.system(.body, design: .default, weight: .light)
+    static let fontRegular = Font.system(.body, design: .default, weight: .regular)
+    static let fontMedium = Font.system(.body, design: .default, weight: .medium)
+    static let fontSemiBold = Font.system(.body, design: .default, weight: .semibold)
+    static let fontBold = Font.system(.body, design: .default, weight: .bold)
+
+    // Scaled fonts for accessibility
+    static func scaledFont(size: CGFloat, weight: Font.Weight = .regular) -> Font {
+        return .system(size: size, weight: weight, design: .default)
+    }
+}
+
+// Line height constants
+struct LineHeight {
+    static let tight: CGFloat = 1.2    // Headlines
+    static let normal: CGFloat = 1.4   // Body text
+    static let relaxed: CGFloat = 1.6  // Reading content
+}
+```
+
+## Spacing System
+
+### 8-Point Grid System
+
+- Use 8-point grid for consistent spacing
+- Define spacing constants for reusability
+- Apply consistent padding and margins
+
+```swift
+// ✅ Spacing system following documentation/DESIGN_SYSTEM.md
+struct Spacing {
+    // 8-point grid system
+    static let baseUnit: CGFloat = 8
+
+    // Spacing values
+    static let spacing2 = baseUnit * 0.25  // 2pt
+    static let spacing4 = baseUnit * 0.5   // 4pt
+    static let spacing8 = baseUnit         // 8pt
+    static let spacing12 = baseUnit * 1.5  // 12pt
+    static let spacing16 = baseUnit * 2    // 16pt
+    static let spacing24 = baseUnit * 3    // 24pt
+    static let spacing32 = baseUnit * 4    // 32pt
+    static let spacing48 = baseUnit * 6    // 48pt
+    static let spacing64 = baseUnit * 8    // 64pt
+
+    // Component-specific spacing
+    static let cardPadding = spacing16
+    static let cardSpacing = spacing12
+    static let listItemPadding = spacing16
+    static let listItemSpacing = spacing8
+    static let screenPadding = spacing16
+    static let sectionSpacing = spacing32
+}
+
+// View extension for easy spacing
+extension View {
+    func spacing(_ value: CGFloat) -> some View {
+        self.padding(value)
+    }
+
+    func cardStyle() -> some View {
+        self
+            .padding(Spacing.cardPadding)
+            .background(Color.backgroundPrimary)
+            .clipShape(RoundedRectangle(cornerRadius: 12))
+            .shadow(color: Color.black.opacity(0.1), radius: 4, x: 0, y: 2)
+    }
+}
+```
+
+## UI Components
+
+### Reusable Components
+
+- Create consistent UI components
+- Follow Human Interface Guidelines
+- Support accessibility features
+
+```swift
+// ✅ Article Card Component following documentation/DESIGN_SYSTEM.md
+struct ArticleCard: View {
+    let article: Article
+    let onTap: (Article) -> Void
+
+    var body: some View {
+        Button(action: { onTap(article) }) {
+            VStack(alignment: .leading, spacing: Spacing.spacing12) {
+                // Image
+                ArticleImage(url: article.imageURL)
+
+                VStack(alignment: .leading, spacing: Spacing.spacing8) {
+                    // Category - Black & White theme
+                    CategoryTag(category: article.category)
+
+                    // Title
+                    Text(article.title)
+                        .font(.headlineSmall)
+                        .foregroundColor(.textPrimary)
+                        .lineLimit(3)
+                        .multilineTextAlignment(.leading)
+
+                    // Meta info
+                    ArticleMeta(article: article)
+                }
+                .padding(.horizontal, Spacing.spacing16)
+                .padding(.bottom, Spacing.spacing16)
+            }
+        }
+        .buttonStyle(PlainButtonStyle())
+        .cardStyle()
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("Haber: \(article.title)")
+        .accessibilityHint("Haber detayını görüntülemek için çift dokunun")
+    }
+}
+
+// Category tag with black & white theme
+struct CategoryTag: View {
+    let category: Category
+
+    var body: some View {
+        Text(category.name)
+            .font(.caption)
+            .foregroundColor(.categoryText)
+            .fontWeight(.medium)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 4)
+            .background(Color.categoryBackground)
+            .clipShape(RoundedRectangle(cornerRadius: 4))
+    }
+}
+
+// Article metadata
+struct ArticleMeta: View {
+    let article: Article
+
+    var body: some View {
+        HStack {
+            Text(article.author.name)
+                .font(.caption)
+                .foregroundColor(.textTertiary)
+
+            Spacer()
+
+            Text(article.publishedAt.timeAgo)
+                .font(.caption)
+                .foregroundColor(.textTertiary)
+        }
+    }
+}
+
+// Article image with loading and error states
+struct ArticleImage: View {
+    let url: URL?
+
+    var body: some View {
+        AsyncImage(url: url) { phase in
+            switch phase {
+            case .success(let image):
+                image
+                    .resizable()
+                    .aspectRatio(16/9, contentMode: .fill)
+            case .failure(_), .empty:
+                Rectangle()
+                    .fill(Color.gray.opacity(0.3))
+                    .aspectRatio(16/9, contentMode: .fill)
+                    .overlay {
+                        Image(systemName: "photo")
+                            .foregroundColor(.gray)
+                            .font(.title2)
+                    }
+            @unknown default:
+                EmptyView()
+            }
+        }
+        .clipShape(RoundedRectangle(cornerRadius: 8))
+    }
+}
+```
+
+### Navigation Components
+
+- Implement standard iOS navigation patterns
+- Use consistent tab bar styling
+- Support accessibility
+
+```swift
+// ✅ Tab Bar following documentation/DESIGN_SYSTEM.md
+struct MainTabView: View {
+    @State private var selectedTab = 0
+
+    var body: some View {
+        TabView(selection: $selectedTab) {
+            HomeView()
+                .tabItem {
+                    Image(systemName: "house")
+                    Text("Anasayfa")
+                }
+                .tag(0)
+
+            CategoriesView()
+                .tabItem {
+                    Image(systemName: "square.grid.2x2")
+                    Text("Kategoriler")
+                }
+                .tag(1)
+
+            SearchView()
+                .tabItem {
+                    Image(systemName: "magnifyingglass")
+                    Text("Arama")
+                }
+                .tag(2)
+
+            FavoritesView()
+                .tabItem {
+                    Image(systemName: "heart")
+                    Text("Favoriler")
+                }
+                .tag(3)
+        }
+        .accentColor(.primaryBlack) // Black accent color for monochrome theme
+    }
+}
+
+// SF Symbols icon system
+enum AppIcons {
+    static let home = "house"
+    static let categories = "square.grid.2x2"
+    static let search = "magnifyingglass"
+    static let favorites = "heart"
+    static let share = "square.and.arrow.up"
+    static let bookmark = "bookmark"
+    static let settings = "gearshape"
+    static let back = "chevron.left"
+    static let close = "xmark"
+    static let refresh = "arrow.clockwise"
+    static let breakingNews = "exclamationmark.triangle.fill"
+}
+```
+
+### Loading States
+
+- Provide visual feedback during loading
+- Use skeleton screens for better UX
+- Support pull-to-refresh
+
+```swift
+// ✅ Loading states and skeleton views
+struct SkeletonView: View {
+    @State private var isAnimating = false
+
+    var body: some View {
+        Rectangle()
+            .fill(
+                LinearGradient(
+                    colors: [
+                        Color.gray.opacity(0.3),
+                        Color.gray.opacity(0.1),
+                        Color.gray.opacity(0.3)
+                    ],
+                    startPoint: .leading,
+                    endPoint: .trailing
+                )
+            )
+            .clipShape(RoundedRectangle(cornerRadius: 8))
+            .onAppear {
+                withAnimation(
+                    Animation.easeInOut(duration: 1.5)
+                        .repeatForever(autoreverses: false)
+                ) {
+                    isAnimating.toggle()
+                }
+            }
+    }
+}
+
+// Article card skeleton
+struct ArticleCardSkeleton: View {
+    var body: some View {
+        VStack(alignment: .leading, spacing: Spacing.spacing12) {
+            // Image skeleton
+            SkeletonView()
+                .aspectRatio(16/9, contentMode: .fill)
+
+            VStack(alignment: .leading, spacing: Spacing.spacing8) {
+                // Category skeleton
+                SkeletonView()
+                    .frame(width: 80, height: 20)
+
+                // Title skeleton
+                VStack(alignment: .leading, spacing: 4) {
+                    SkeletonView()
+                        .frame(height: 16)
+                    SkeletonView()
+                        .frame(width: 200, height: 16)
+                }
+
+                // Meta skeleton
+                HStack {
+                    SkeletonView()
+                        .frame(width: 100, height: 12)
+
+                    Spacer()
+
+                    SkeletonView()
+                        .frame(width: 60, height: 12)
+                }
+            }
+            .padding(.horizontal, Spacing.spacing16)
+            .padding(.bottom, Spacing.spacing16)
+        }
+        .cardStyle()
+    }
+}
+
+// Loading view with skeleton cards
+struct LoadingView: View {
+    var body: some View {
+        ScrollView {
+            LazyVStack(spacing: Spacing.spacing12) {
+                ForEach(0..<5, id: \.self) { _ in
+                    ArticleCardSkeleton()
+                }
+            }
+            .padding(.horizontal, Spacing.spacing16)
+        }
+    }
+}
+```
+
+## Animation System
+
+### Standard iOS Animations
+
+- Use iOS standard animation curves
+- Respect reduced motion accessibility
+- Provide smooth transitions
+
+```swift
+// ✅ Animation system following documentation/DESIGN_SYSTEM.md
+struct AnimationConstants {
+    static let fast: Double = 0.2      // Button taps
+    static let medium: Double = 0.3     // View transitions
+    static let slow: Double = 0.5      // Page transitions
+
+    static let easeInOut = Animation.easeInOut(duration: medium)
+    static let spring = Animation.spring(response: 0.6, dampingFraction: 0.8)
+    static let bouncy = Animation.spring(response: 0.5, dampingFraction: 0.6)
+}
+
+// View extension for common animations
+extension View {
+    func fadeTransition() -> some View {
+        self.transition(.opacity.animation(AnimationConstants.easeInOut))
+    }
+
+    func scaleTransition() -> some View {
+        self.transition(.scale.animation(AnimationConstants.spring))
+    }
+
+    func slideTransition() -> some View {
+        self.transition(.slide.animation(AnimationConstants.easeInOut))
+    }
+
+    func pressAnimation() -> some View {
+        self.scaleEffect(1.0)
+            .animation(AnimationConstants.spring, value: UUID())
+    }
+
+    // Respect accessibility settings
+    func accessibleAnimation<V: Equatable>(_ animation: Animation?, value: V) -> some View {
+        self.animation(
+            UIAccessibility.isReduceMotionEnabled ? .none : animation,
+            value: value
+        )
+    }
+}
+```
+
+## Responsive Design
+
+### Adaptive Layouts
+
+- Support different screen sizes
+- Use size classes for layout decisions
+- Handle iPhone and iPad differences
+
+```swift
+// ✅ Responsive design system
+enum DeviceSize {
+    case compact    // iPhone SE, iPhone 12 mini
+    case regular    // iPhone 12, 13, 14
+    case large      // iPhone 12 Pro Max, 14 Plus
+    case extraLarge // iPad
+
+    static func current(geometry: GeometryProxy) -> DeviceSize {
+        let width = geometry.size.width
+
+        if width < 375 {
+            return .compact
+        } else if width < 414 {
+            return .regular
+        } else if width < 768 {
+            return .large
+        } else {
+            return .extraLarge
+        }
+    }
+}
+
+// Adaptive layout view builder
+@ViewBuilder
+func adaptiveLayout<Content: View>(
+    @ViewBuilder content: () -> Content
+) -> some View {
+    GeometryReader { geometry in
+        let deviceSize = DeviceSize.current(geometry: geometry)
+
+        switch deviceSize {
+        case .compact, .regular, .large:
+            // Phone layout - vertical stack
+            VStack(spacing: Spacing.spacing16) {
+                content()
+            }
+
+        case .extraLarge:
+            // iPad layout - horizontal stack
+            HStack(spacing: Spacing.spacing24) {
+                content()
+            }
+        }
+    }
+}
+
+// Adaptive grid
+struct AdaptiveGrid<Content: View>: View {
+    let content: Content
+
+    init(@ViewBuilder content: () -> Content) {
+        self.content = content()
+    }
+
+    var body: some View {
+        GeometryReader { geometry in
+            let deviceSize = DeviceSize.current(geometry: geometry)
+            let columns = deviceSize == .extraLarge ? 2 : 1
+
+            LazyVGrid(
+                columns: Array(repeating: GridItem(.flexible()), count: columns),
+                spacing: Spacing.spacing16
+            ) {
+                content
+            }
+        }
+    }
+}
+```
+
+## Accessibility
+
+### VoiceOver and Dynamic Type Support
+
+- Provide meaningful accessibility labels
+- Support Dynamic Type scaling
+- Test with accessibility features enabled
+
+```swift
+// ✅ Accessibility support
+extension View {
+    func accessibleCard(title: String, description: String) -> some View {
+        self
+            .accessibilityElement(children: .combine)
+            .accessibilityLabel("\(title). \(description)")
+            .accessibilityAddTraits(.isButton)
+    }
+
+    func accessibleHeading(_ level: AccessibilityHeadingLevel = .h2) -> some View {
+        self.accessibilityAddTraits(.isHeader)
+            .accessibilityHeading(level)
+    }
+
+    func dynamicTypeSize(min: DynamicTypeSize = .small, max: DynamicTypeSize = .accessibility2) -> some View {
+        self.dynamicTypeSize(min...max)
+    }
+}
+
+// Accessibility-friendly button
+struct AccessibleButton: View {
+    let title: String
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Text(title)
+                .font(.bodyMedium)
+                .foregroundColor(.primaryBlack)
+                .padding(.vertical, 12)
+                .padding(.horizontal, 24)
+                .background(Color.backgroundSecondary)
+                .clipShape(RoundedRectangle(cornerRadius: 8))
+        }
+        .accessibilityLabel(title)
+        .accessibilityAddTraits(.isButton)
+        // Ensure minimum 44pt touch target
+        .frame(minHeight: 44)
+    }
+}
+```

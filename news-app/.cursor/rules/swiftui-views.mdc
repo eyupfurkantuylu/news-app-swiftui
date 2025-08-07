@@ -1,0 +1,316 @@
+---
+globs: *.swift
+description: SwiftUI view development guidelines and Human Interface Guidelines compliance
+---
+
+# SwiftUI Views Rules
+
+## View Structure & Organization
+
+### View Composition
+
+- Break complex views into smaller, reusable components
+- Use `@ViewBuilder` for conditional view logic
+- Prefer composition over inheritance
+- Keep view body under 10 lines when possible
+
+```swift
+// ✅ Good
+struct ArticleCard: View {
+    let article: Article
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            ArticleImage(url: article.imageURL)
+            ArticleContent(article: article)
+            ArticleMetadata(article: article)
+        }
+        .cardStyle()
+    }
+}
+
+// ❌ Bad - Too complex
+struct ArticleCard: View {
+    let article: Article
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            AsyncImage(url: article.imageURL) { image in
+                image.resizable().aspectRatio(16/9, contentMode: .fill)
+            } placeholder: {
+                Rectangle().fill(Color.gray.opacity(0.3))
+            }
+            .clipShape(RoundedRectangle(cornerRadius: 8))
+
+            VStack(alignment: .leading, spacing: 8) {
+                Text(article.category.name)
+                    .font(.caption)
+                    .foregroundColor(.textPrimary)
+                // ... more complex layout
+            }
+        }
+    }
+}
+```
+
+### State Management in Views
+
+- Use `@State` for local view state only
+- Use `@StateObject` for creating view models
+- Use `@ObservedObject` for observing external objects
+- Pass data down, actions up
+
+```swift
+struct HomeView: View {
+    @StateObject private var viewModel = HomeViewModel()
+    @State private var showingSearchSheet = false
+
+    var body: some View {
+        NavigationView {
+            ArticleList(
+                articles: viewModel.articles,
+                onRefresh: viewModel.refreshArticles,
+                onArticleTap: navigateToDetail
+            )
+        }
+        .sheet(isPresented: $showingSearchSheet) {
+            SearchView()
+        }
+    }
+}
+```
+
+## Human Interface Guidelines Compliance
+
+### Typography & Text
+
+- Use SF Pro font system (system default)
+- Respect Dynamic Type for accessibility
+- Use semantic text styles (title, headline, body, caption)
+- Support font scaling for accessibility
+
+```swift
+// ✅ Good - Semantic typography
+Text(article.title)
+    .font(.headline)
+    .fontWeight(.semibold)
+    .lineLimit(3)
+
+Text(article.summary)
+    .font(.body)
+    .foregroundColor(.secondary)
+
+// Custom font scaling
+Text("Breaking News")
+    .font(.system(.title2, design: .default, weight: .bold))
+    .dynamicTypeSize(...DynamicTypeSize.accessibility2)
+```
+
+### Color & Contrast
+
+- Use semantic colors for automatic dark mode support
+- Ensure 4.5:1 contrast ratio for normal text
+- Use monochrome design as specified in project
+- Support high contrast accessibility mode
+
+```swift
+// ✅ Project colors - Black & White theme
+extension Color {
+    static let primaryBlack = Color(hex: "#000000")
+    static let primaryWhite = Color(hex: "#FFFFFF")
+    static let textPrimary = Color.primary // Adapts to light/dark mode
+    static let backgroundPrimary = Color(UIColor.systemBackground)
+}
+
+// Usage
+Text("Haber Başlığı")
+    .foregroundColor(.textPrimary)
+    .background(.backgroundPrimary)
+```
+
+### Layout & Spacing
+
+- Use 8-point grid system for consistent spacing
+- Respect safe areas and layout margins
+- Support different screen sizes (iPhone SE to Pro Max)
+- Use adaptive layouts for iPhone and iPad
+
+```swift
+// ✅ Good - 8-point grid spacing
+VStack(spacing: 16) { // 16 = 8 * 2
+    HeaderView()
+        .padding(.horizontal, 16) // 8 * 2
+
+    ContentView()
+        .padding(.top, 8) // Base unit
+}
+
+// Adaptive layout
+@ViewBuilder
+var adaptiveLayout: some View {
+    if horizontalSizeClass == .compact {
+        VStack { content }
+    } else {
+        HStack { content }
+    }
+}
+```
+
+### Navigation & Interaction
+
+- Use standard navigation patterns (Tab Bar, Navigation Stack)
+- Provide clear visual feedback for interactions
+- Support both tap and swipe gestures where appropriate
+- Maintain 44pt minimum touch target size
+
+```swift
+// ✅ Navigation structure
+TabView {
+    HomeView()
+        .tabItem {
+            Image(systemName: "house")
+            Text("Anasayfa")
+        }
+
+    CategoriesView()
+        .tabItem {
+            Image(systemName: "square.grid.2x2")
+            Text("Kategoriler")
+        }
+}
+.accentColor(.primaryBlack) // Project accent color
+```
+
+## Performance & Optimization
+
+### View Updates
+
+- Use `@Published` sparingly - only for UI-relevant data
+- Implement `Equatable` for complex models to prevent unnecessary updates
+- Use `id()` modifier to force view recreation when needed
+
+```swift
+// ✅ Optimized view updates
+struct ArticleRow: View, Equatable {
+    let article: Article
+
+    var body: some View {
+        HStack {
+            ArticleImage(url: article.thumbnailURL)
+            ArticleInfo(article: article)
+        }
+    }
+
+    static func == (lhs: ArticleRow, rhs: ArticleRow) -> Bool {
+        lhs.article.id == rhs.article.id &&
+        lhs.article.title == rhs.article.title
+    }
+}
+```
+
+### Image Loading
+
+- Use Kingfisher for efficient image caching
+- Provide placeholder views during loading
+- Optimize image sizes for different contexts
+
+```swift
+// ✅ Efficient image loading
+struct ArticleImage: View {
+    let url: URL?
+
+    var body: some View {
+        AsyncImage(url: url) { phase in
+            switch phase {
+            case .success(let image):
+                image
+                    .resizable()
+                    .aspectRatio(16/9, contentMode: .fill)
+            case .failure(_), .empty:
+                Rectangle()
+                    .fill(Color.gray.opacity(0.3))
+                    .aspectRatio(16/9, contentMode: .fill)
+                    .overlay {
+                        Image(systemName: "photo")
+                            .foregroundColor(.gray)
+                    }
+            @unknown default:
+                EmptyView()
+            }
+        }
+        .clipShape(RoundedRectangle(cornerRadius: 8))
+    }
+}
+```
+
+## Accessibility
+
+### VoiceOver Support
+
+- Provide meaningful accessibility labels
+- Group related elements with accessibility containers
+- Support VoiceOver navigation
+
+```swift
+// ✅ Accessibility support
+Button(action: shareArticle) {
+    Image(systemName: "square.and.arrow.up")
+}
+.accessibilityLabel("Haberi paylaş")
+.accessibilityHint("Bu haberi sosyal medyada paylaşmak için çift dokunun")
+
+// Group related content
+VStack {
+    Text(article.title)
+    Text(article.summary)
+}
+.accessibilityElement(children: .combine)
+.accessibilityLabel("Haber: \(article.title). \(article.summary)")
+```
+
+### Dynamic Type & High Contrast
+
+- Test with largest accessibility font sizes
+- Ensure UI remains usable with large text
+- Support high contrast mode
+
+```swift
+// ✅ Dynamic type support
+Text(article.title)
+    .font(.headline)
+    .lineLimit(nil) // Allow expansion for large text
+    .minimumScaleFactor(0.8) // Prevent text from becoming too small
+
+// High contrast support
+.foregroundColor(colorScheme == .dark ? .white : .black)
+.background(colorScheme == .dark ? .black : .white)
+```
+
+## Animation & Transitions
+
+### Standard Animations
+
+- Use iOS standard animation curves and durations
+- Provide visual feedback for user interactions
+- Respect reduced motion accessibility setting
+
+```swift
+// ✅ Standard animations
+@State private var isLoading = false
+
+var body: some View {
+    Button("Yenile") {
+        withAnimation(.easeInOut(duration: 0.3)) {
+            isLoading.toggle()
+        }
+    }
+    .scaleEffect(isLoading ? 0.95 : 1.0)
+    .animation(.spring(response: 0.3, dampingFraction: 0.7), value: isLoading)
+}
+
+// Respect accessibility settings
+.animation(
+    UIAccessibility.isReduceMotionEnabled ? .none : .spring(),
+    value: someValue
+)
+```

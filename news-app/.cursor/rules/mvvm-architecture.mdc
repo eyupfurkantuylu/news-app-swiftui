@@ -1,0 +1,426 @@
+---
+globs: *.swift
+description: MVVM architecture patterns and ViewModel best practices
+---
+
+# MVVM Architecture Rules
+
+## ViewModel Structure
+
+### Core Principles
+
+- ViewModels should be `@MainActor` when updating UI
+- Use `@Published` only for properties that affect the UI
+- Keep ViewModels independent of SwiftUI views
+- Implement dependency injection for services
+
+```swift
+// ✅ Good ViewModel structure
+@MainActor
+class HomeViewModel: ObservableObject {
+    @Published var articles: [Article] = []
+    @Published var isLoading = false
+    @Published var errorMessage: String?
+
+    private let networkManager: NetworkManagerProtocol
+    private let analyticsManager: AnalyticsManagerProtocol
+
+    init(
+        networkManager: NetworkManagerProtocol = NetworkManager(),
+        analyticsManager: AnalyticsManagerProtocol = AnalyticsManager()
+    ) {
+        self.networkManager = networkManager
+        self.analyticsManager = analyticsManager
+    }
+
+    func loadArticles() async {
+        isLoading = true
+        errorMessage = nil
+
+        do {
+            let response = try await networkManager.fetchArticles()
+            articles = response.articles
+            analyticsManager.logEvent(.articlesLoaded(count: articles.count))
+        } catch {
+            errorMessage = error.localizedDescription
+            analyticsManager.logError(error)
+        }
+
+        isLoading = false
+    }
+}
+```
+
+### Data Flow
+
+- Views should only call ViewModel methods, never directly modify data
+- ViewModels should expose read-only computed properties when possible
+- Use private setters for @Published properties when appropriate
+
+```swift
+// ✅ Controlled data access
+class ArticleDetailViewModel: ObservableObject {
+    @Published private(set) var article: Article
+    @Published private(set) var isFavorite = false
+    @Published private(set) var isLoading = false
+
+    var canShare: Bool {
+        !article.title.isEmpty
+    }
+
+    private let favoritesService: FavoritesServiceProtocol
+
+    init(article: Article, favoritesService: FavoritesServiceProtocol) {
+        self.article = article
+        self.favoritesService = favoritesService
+        checkFavoriteStatus()
+    }
+
+    func toggleFavorite() {
+        Task {
+            await updateFavoriteStatus()
+        }
+    }
+
+    private func updateFavoriteStatus() async {
+        // Implementation
+    }
+}
+```
+
+## Service Layer Integration
+
+### Protocol-Based Services
+
+- Define protocols for all services
+- Use dependency injection in ViewModels
+- Keep services focused on single responsibilities
+
+```swift
+// ✅ Service protocols
+protocol NetworkManagerProtocol {
+    func fetchArticles(page: Int, category: String?) async throws -> ArticleResponse
+    func fetchArticleDetail(id: String) async throws -> Article
+}
+
+protocol AnalyticsManagerProtocol {
+    func logEvent(_ event: AnalyticsEvent)
+    func logError(_ error: Error)
+    func setUserProperty(_ key: String, value: String)
+}
+
+protocol CacheManagerProtocol {
+    func cacheArticles(_ articles: [Article], for key: String)
+    func getCachedArticles(for key: String) -> [Article]?
+    func clearExpiredCache()
+}
+```
+
+### Service Composition
+
+- Compose services in ViewModels for complex operations
+- Handle service errors appropriately
+- Use async/await for service calls
+
+```swift
+// ✅ Service composition in ViewModel
+@MainActor
+class SearchViewModel: ObservableObject {
+    @Published var searchResults: [Article] = []
+    @Published var searchHistory: [String] = []
+    @Published var isSearching = false
+
+    private let networkManager: NetworkManagerProtocol
+    private let cacheManager: CacheManagerProtocol
+    private let analyticsManager: AnalyticsManagerProtocol
+
+    func search(query: String) async {
+        guard !query.isEmpty else { return }
+
+        isSearching = true
+
+        // Check cache first
+        if let cachedResults = cacheManager.getCachedArticles(for: query) {
+            searchResults = cachedResults
+            isSearching = false
+            return
+        }
+
+        do {
+            let response = try await networkManager.searchArticles(query: query)
+            searchResults = response.articles
+
+            // Cache results
+            cacheManager.cacheArticles(response.articles, for: query)
+
+            // Update search history
+            addToSearchHistory(query)
+
+            // Analytics
+            analyticsManager.logEvent(.searchPerformed(query: query, resultCount: response.articles.count))
+
+        } catch {
+            // Handle error
+            analyticsManager.logError(error)
+        }
+
+        isSearching = false
+    }
+}
+```
+
+## State Management Patterns
+
+### Loading States
+
+- Use enum for complex states instead of multiple booleans
+- Provide clear feedback for different loading states
+
+```swift
+// ✅ Enum-based state management
+enum LoadingState {
+    case idle
+    case loading
+    case loaded([Article])
+    case error(String)
+}
+
+@MainActor
+class ArticleListViewModel: ObservableObject {
+    @Published var loadingState: LoadingState = .idle
+
+    var articles: [Article] {
+        if case .loaded(let articles) = loadingState {
+            return articles
+        }
+        return []
+    }
+
+    var isLoading: Bool {
+        if case .loading = loadingState {
+            return true
+        }
+        return false
+    }
+
+    func loadArticles() async {
+        loadingState = .loading
+
+        do {
+            let articles = try await networkManager.fetchArticles()
+            loadingState = .loaded(articles)
+        } catch {
+            loadingState = .error(error.localizedDescription)
+        }
+    }
+}
+```
+
+### Navigation State
+
+- Keep navigation state in ViewModels when complex logic is involved
+- Use @Published properties for navigation triggers
+
+```swift
+// ✅ Navigation state in ViewModel
+@MainActor
+class HomeViewModel: ObservableObject {
+    @Published var selectedArticle: Article?
+    @Published var showingSearch = false
+    @Published var showingSettings = false
+
+    func selectArticle(_ article: Article) {
+        analyticsManager.logEvent(.articleSelected(id: article.id))
+        selectedArticle = article
+    }
+
+    func showSearch() {
+        analyticsManager.logEvent(.searchOpened)
+        showingSearch = true
+    }
+}
+```
+
+## Testing & Testability
+
+### Testable ViewModels
+
+- Use protocol-based dependencies for easy mocking
+- Keep business logic separate from UI logic
+- Make async operations testable
+
+```swift
+// ✅ Testable ViewModel
+@MainActor
+class TestableHomeViewModel: ObservableObject {
+    @Published var articles: [Article] = []
+    @Published var isLoading = false
+
+    private let networkManager: NetworkManagerProtocol
+
+    init(networkManager: NetworkManagerProtocol) {
+        self.networkManager = networkManager
+    }
+
+    func loadArticles() async {
+        isLoading = true
+        defer { isLoading = false }
+
+        do {
+            let response = try await networkManager.fetchArticles()
+            articles = response.articles
+        } catch {
+            // Handle error
+        }
+    }
+}
+
+// Test example
+final class HomeViewModelTests: XCTestCase {
+    @MainActor
+    func testLoadArticles() async {
+        // Given
+        let mockNetworkManager = MockNetworkManager()
+        let viewModel = TestableHomeViewModel(networkManager: mockNetworkManager)
+
+        // When
+        await viewModel.loadArticles()
+
+        // Then
+        XCTAssertFalse(viewModel.isLoading)
+        XCTAssertEqual(viewModel.articles.count, 5)
+    }
+}
+```
+
+## Error Handling
+
+### Centralized Error Handling
+
+- Create a consistent error handling pattern
+- Provide user-friendly error messages
+- Log errors for debugging
+
+```swift
+// ✅ Centralized error handling
+@MainActor
+class BaseViewModel: ObservableObject {
+    @Published var errorMessage: String?
+    @Published var showingError = false
+
+    private let analyticsManager: AnalyticsManagerProtocol
+
+    protected func handleError(_ error: Error) {
+        let userMessage = errorMessage(for: error)
+
+        errorMessage = userMessage
+        showingError = true
+
+        // Log for debugging
+        analyticsManager.logError(error)
+        print("Error: \(error)")
+    }
+
+    private func errorMessage(for error: Error) -> String {
+        if let appError = error as? AppError {
+            return appError.localizedDescription
+        }
+
+        if let networkError = error as? URLError {
+            switch networkError.code {
+            case .notConnectedToInternet:
+                return "İnternet bağlantınızı kontrol edin"
+            case .timedOut:
+                return "İstek zaman aşımına uğradı"
+            default:
+                return "Bir hata oluştu, lütfen tekrar deneyin"
+            }
+        }
+
+        return "Bilinmeyen bir hata oluştu"
+    }
+}
+
+// Usage in specific ViewModels
+class HomeViewModel: BaseViewModel {
+    func loadArticles() async {
+        do {
+            // Network operation
+        } catch {
+            handleError(error)
+        }
+    }
+}
+```
+
+## Performance Considerations
+
+### Memory Management
+
+- Avoid retain cycles in ViewModels
+- Cancel async operations when ViewModel is deallocated
+- Use weak references in closures
+
+```swift
+// ✅ Proper memory management
+@MainActor
+class ArticleDetailViewModel: ObservableObject {
+    private var loadingTask: Task<Void, Never>?
+
+    deinit {
+        loadingTask?.cancel()
+    }
+
+    func loadRelatedArticles() {
+        loadingTask?.cancel()
+
+        loadingTask = Task { [weak self] in
+            guard let self = self else { return }
+
+            do {
+                let articles = try await self.networkManager.fetchRelatedArticles()
+                if !Task.isCancelled {
+                    await MainActor.run {
+                        self.relatedArticles = articles
+                    }
+                }
+            } catch {
+                if !Task.isCancelled {
+                    await MainActor.run {
+                        self.handleError(error)
+                    }
+                }
+            }
+        }
+    }
+}
+```
+
+### Efficient Updates
+
+- Only publish changes that affect the UI
+- Use computed properties for derived values
+- Batch related updates when possible
+
+```swift
+// ✅ Efficient property updates
+@MainActor
+class CategoryViewModel: ObservableObject {
+    @Published private var allArticles: [Article] = []
+    @Published var selectedCategory: Category?
+
+    // Computed property - doesn't need @Published
+    var filteredArticles: [Article] {
+        guard let selectedCategory = selectedCategory else {
+            return allArticles
+        }
+
+        return allArticles.filter { $0.category.id == selectedCategory.id }
+    }
+
+    func updateArticles(_ articles: [Article]) {
+        // Batch updates to prevent multiple UI refreshes
+        allArticles = articles
+    }
+}
+```

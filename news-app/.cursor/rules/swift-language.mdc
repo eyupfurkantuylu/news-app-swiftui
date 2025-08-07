@@ -1,0 +1,181 @@
+---
+globs: *.swift
+description: Swift language coding standards and best practices
+---
+
+# Swift Language Rules
+
+## Code Style & Naming
+
+### Naming Conventions
+
+- Use `camelCase` for variables, functions, and properties
+- Use `PascalCase` for types (classes, structs, enums, protocols)
+- Use descriptive names that clearly indicate purpose
+- Prefer `isLoading` over `loading` for Boolean properties
+- Use verb phrases for functions: `loadArticles()`, `saveToFavorites()`
+
+### Examples
+
+```swift
+// ✅ Good
+class ArticleViewModel: ObservableObject {
+    @Published var isLoading = false
+    @Published var articles: [Article] = []
+
+    func loadArticles() async { }
+    func saveToFavorites(_ article: Article) { }
+}
+
+// ❌ Bad
+class articleviewmodel: ObservableObject {
+    @Published var loading = false
+    @Published var data: [Article] = []
+
+    func load() async { }
+    func save(_ article: Article) { }
+}
+```
+
+## Swift Language Features
+
+### Property Wrappers
+
+- Use `@Published` for Observable properties in ViewModels
+- Use `@State` for local SwiftUI view state
+- Use `@StateObject` for creating Observable objects
+- Use `@ObservedObject` for observing existing objects
+- Use `@EnvironmentObject` for dependency injection
+
+### Async/Await
+
+- Always use `async/await` for asynchronous operations
+- Mark ViewModels with `@MainActor` when updating UI
+- Use `Task` for fire-and-forget operations
+
+```swift
+@MainActor
+class HomeViewModel: ObservableObject {
+    @Published var articles: [Article] = []
+
+    func loadArticles() async {
+        do {
+            let response = try await networkManager.fetchArticles()
+            articles = response.articles
+        } catch {
+            handleError(error)
+        }
+    }
+}
+```
+
+### Error Handling
+
+- Use `Result` type for operations that can fail
+- Create custom error types conforming to `LocalizedError`
+- Always handle errors gracefully with user-friendly messages
+
+```swift
+enum NetworkError: LocalizedError {
+    case invalidURL
+    case noInternetConnection
+    case serverError(Int)
+
+    var errorDescription: String? {
+        switch self {
+        case .invalidURL:
+            return "Geçersiz URL"
+        case .noInternetConnection:
+            return "İnternet bağlantısı yok"
+        case .serverError(let code):
+            return "Sunucu hatası: \(code)"
+        }
+    }
+}
+```
+
+## Memory Management
+
+### Strong/Weak References
+
+- Use `weak` references in closures to avoid retain cycles
+- Use `unowned` only when you're certain the reference won't be nil
+- Be careful with `@escaping` closures
+
+```swift
+// ✅ Good
+networkManager.fetchData { [weak self] result in
+    guard let self = self else { return }
+    // Handle result
+}
+```
+
+### Resource Management
+
+- Use `defer` for cleanup operations
+- Close resources in proper order
+- Use autoreleasepool for memory-intensive operations
+
+## Performance Best Practices
+
+### Collections
+
+- Use appropriate collection types (`Set` for uniqueness, `Array` for order)
+- Prefer `lazy` operations for large datasets
+- Use `compactMap` instead of `map` + `filter(nil)`
+
+### String Operations
+
+- Use string interpolation over concatenation
+- Use `StringProtocol` for generic string operations
+- Avoid unnecessary string conversions
+
+```swift
+// ✅ Good
+let message = "Toplam \(articles.count) haber bulundu"
+
+// ❌ Bad
+let message = "Toplam " + String(articles.count) + " haber bulundu"
+```
+
+## Code Organization
+
+### Extensions
+
+- Use extensions to organize code by functionality
+- Separate protocol conformance into extensions
+- Group related functionality together
+
+```swift
+// MARK: - NetworkManagerProtocol
+extension NetworkManager: NetworkManagerProtocol {
+    func fetchArticles() async throws -> [Article] {
+        // Implementation
+    }
+}
+
+// MARK: - Private Methods
+private extension NetworkManager {
+    func handleResponse<T>(_ response: T) -> T {
+        // Implementation
+    }
+}
+```
+
+### Documentation
+
+- Use `///` for documentation comments
+- Document public APIs with parameters and return values
+- Use `// MARK:` to organize code sections
+
+```swift
+/// Fetches articles from the API
+/// - Parameters:
+///   - page: The page number to fetch
+///   - category: Optional category filter
+/// - Returns: Array of articles
+/// - Throws: NetworkError if request fails
+func fetchArticles(page: Int, category: String? = nil) async throws -> [Article] {
+    // Implementation
+}
+```
